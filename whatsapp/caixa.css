@@ -1,0 +1,30 @@
+*{box-sizing:border-box}
+[hidden],#error:empty,#messages:empty{display:none!important}
+body{margin:0;background:var(--fog);color:var(--ink)}
+main{max-width:770px;padding:20px;margin:auto}
+header{display:flex;gap:14px;align-items:center;margin-bottom:18px;font-size:13px}
+header strong{font-size:24px;letter-spacing:-1px}
+header button{margin-left:auto;background:var(--paper);color:var(--ink);padding:9px 12px;border:0;border-radius:24px}
+.wa-card{padding:clamp(18px,4vw,40px);overflow-wrap:anywhere}
+.wa-card h1{margin-top:8px}
+section{animation:slide-in .2s ease-out}
+form{display:grid;gap:14px;margin:18px 0}
+#credentials{grid-template-columns:1fr 1fr}
+#qr{width:min(100%,352px);height:auto;display:block;margin:18px auto;border-radius:16px}
+.qr-footer{margin-top:24px;border-top:1px solid var(--line);padding-top:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.qr-footer #disconnect{background:var(--soft);color:var(--ink);font-size:12px}
+.wide{grid-column:1/-1}
+label{display:grid;gap:5px;font-weight:600;font-size:13px;min-width:0}
+input,textarea,code{font:inherit;font-weight:400;background:var(--soft);color:inherit;border:1px solid var(--line);border-radius:13px;padding:12px;width:100%;min-width:0}
+code{display:block;font-family:Plex,monospace}
+.wa-card button{background:var(--ink);color:var(--paper);font-size:14px}
+button,summary{cursor:pointer}
+button:disabled{opacity:.55}
+summary{font-weight:650}
+.wa-card .fine,small{color:var(--muted);font-size:12px}
+#error{background:#fee7df;color:#822909;border-radius:12px;padding:12px}
+#messages{max-height:46dvh;overflow:auto;display:grid;gap:12px;padding:16px;background:var(--fog);border-radius:20px;margin-bottom:16px}
+article{background:var(--paper);padding:12px 16px;border-radius:18px 18px 18px 4px;white-space:pre-wrap;justify-self:start;max-width:90%;animation:slide-in .18s ease}
+article.out{justify-self:end;background:var(--ink);color:var(--paper);border-radius:18px 18px 4px 18px}
+article small{display:block;color:inherit;opacity:.85;margin-top:5px}
+@media(max-width:580px){main{padding:10px}#credentials{grid-template-columns:1fr}input,textarea{font-size:16px}header{gap:8px}}

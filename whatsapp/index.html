@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notare · Teste do WhatsApp</title>
+<link rel="stylesheet" href="/visual/atendimento.css">
+<link rel="stylesheet" href="/visual/institucional.css">
+<link rel="stylesheet" href="/caixa.css">
+<script defer src="/caixa.js"></script>
+</head><body>
+<main>
+  <header><strong>Notare</strong><span>WhatsApp · Teste real</span><button id="theme" type="button">Tema escuro</button></header>
+  <div class="wa-card">
+    <p role="alert" id="error"></p>
+    <section id="locked"><h1>Acesso local</h1><p>Abra <b>Iniciar-WhatsApp.cmd</b> na pasta do Notare. Se o servidor já estiver aberto, use o endereço privado exibido no terminal.</p></section>
+    <section id="setup" hidden>
+      <span class="eyebrow">1 de 3 · Configurar</span>
+      <h1>Conecte o número de teste</h1>
+      <p>No <a href="https://developers.facebook.com/apps/" target="_blank" rel="noreferrer">painel da Meta</a>, crie um aplicativo com o caso de uso WhatsApp. Em Configuração da API, selecione o número de teste, confirme um celular seu e faça o primeiro envio pelo painel. Use os mesmos dados abaixo.</p>
+      <form id="credentials" autocomplete="off">
+        <label>ID do número de teste<input name="phoneId" inputmode="numeric" pattern="[0-9]{5,25}" required placeholder="Phone Number ID"></label>
+        <label>Versão do exemplo da Meta<input name="version" required placeholder="vXX.X"></label>
+        <label>Seu celular autorizado<input name="peer" inputmode="tel" required placeholder="55 + DDD + número"></label>
+        <label>Assinatura da resposta<input name="signature" maxlength="80" required placeholder="Atendimento de teste — Henrique"></label>
+        <label class="wide">Token de acesso temporário<input name="token" type="password" required autocomplete="new-password"></label>
+        <label class="wide">Segredo do aplicativo · Configurações básicas da Meta<input name="secret" type="password" required autocomplete="new-password"></label>
+        <button class="wide">Preparar recebimento</button>
+      </form>
+      <p class="fine">A configuração vale até fechar o servidor. Não permita que o navegador grave as credenciais. A conexão só será comprovada depois de receber e enviar uma mensagem.</p>
+    </section>
+    <section id="inbox" hidden>
+      <details id="connect">
+        <summary>2 de 3 · Receber eventos da Meta</summary>
+        <p>Use um encaminhador HTTPS autorizado no servidor. Encaminhe somente <b>/webhook</b> para o endereço abaixo. Mantenha a porta 3977 privada. Não grave conteúdos nem parâmetros das requisições.</p>
+        <code>http://127.0.0.1:3978/webhook</code>
+        <p>Na configuração do WhatsApp da Meta, informe a URL pública HTTPS terminada em <b>/webhook</b> e o token de verificação abaixo. Verifique, salve e assine o campo <b>messages</b> da conta de teste.</p>
+        <label>Token de verificação<input readonly id="verify"></label>
+        <p>Responda à mensagem de teste usando seu celular autorizado. Use apenas texto fictício. Se a mensagem não aparecer, confira a assinatura do campo, o ID, o segredo e o número internacional exato.</p>
+      </details>
+      <p id="verification"></p>
+      <span class="eyebrow">3 de 3 · Atendimento</span>
+      <h1 id="title"></h1><p id="recipient"></p>
+      <div id="messages" role="log" aria-label="Mensagens do teste"></div>
+      <button id="claim" hidden>Assumir atendimento</button>
+      <button id="review" hidden>Conferi a entrega no celular</button>
+      <form id="reply" hidden>
+        <label>Resposta de texto<textarea rows="3" id="text" maxlength="3800" required placeholder="Escreva uma mensagem de teste"></textarea></label>
+        <small id="signature"></small>
+        <button>Enviar pelo WhatsApp</button>
+      </form>
+      <p class="fine">Só é possível responder ao telefone autorizado por 24 horas após a última mensagem recebida. O servidor conserva até 150 mensagens em memória. Para apagar a sessão, encerre o terminal com Ctrl+C e feche esta página. Cópias na Meta e nos celulares permanecem externas ao Notare.</p>
+    </section>
+  </div>
+</main></body></html>

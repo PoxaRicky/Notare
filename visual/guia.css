@@ -1,0 +1,19 @@
+@font-face{font-family:Jakarta;src:url(jakarta.woff2);font-weight:200 800;font-display:swap}
+@font-face{font-family:Plex;src:url(mono.woff2);font-display:swap}
+:root{--font-sans:Jakarta,system-ui,sans-serif;--font-serif:var(--font-sans);--font-mono:Plex,monospace;--bg-canvas:#eef0f4}
+.real-guide summary{font-weight:650;cursor:pointer}
+.real-guide p{margin:14px 0;line-height:1.7}
+@media screen{
+ .hero,.toc,.guide-section{border-radius:24px;border:1px solid var(--border);box-shadow:0 4px 20px #11131806}
+ .hero h1,.guide-section h2,.toc h2{letter-spacing:-.04em;font-weight:550}
+ .pill,.btn{border-radius:24px}
+ .card,.callout{border-radius:17px}
+ .topbar .btn-primary{background:#fff;color:#111318}
+ .toc a:hover{background:var(--bg-subtle)}
+ .guide-section{scroll-margin-top:100px}
+ .hero .callout{background:var(--bg-subtle);color:var(--text-primary);border:0}
+ .hero .callout-title{color:var(--text-primary)}
+}
+@media screen and (prefers-color-scheme:dark){
+ :root{--bg-canvas:#111317;--bg-surface:#202328;--bg-subtle:#2a2e35;--border:#383d46;--border-strong:#505765;--text-primary:#fafafa;--text-secondary:#d5d9e2;--text-muted:#b6bdc8}
+}

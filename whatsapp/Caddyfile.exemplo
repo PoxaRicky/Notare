@@ -1,0 +1,10 @@
+# Exemplo para um domínio próprio em um servidor com Caddy.
+# Substitua o domínio abaixo. Nunca encaminhe o painel da porta 3977.
+eventos.example.com {
+    handle /webhook {
+        reverse_proxy 127.0.0.1:3978
+    }
+    handle {
+        respond 404
+    }
+}

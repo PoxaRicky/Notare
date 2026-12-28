@@ -1,0 +1,27 @@
+{
+  "name": "notare-atendimento",
+  "version": "0.2.0",
+  "description": "Sistema de atendimento e controle de fluxo de conversas via WhatsApp para o Tabelionato de Notas e Protesto de Casa Nova - BA.",
+  "private": true,
+  "license": "MIT",
+  "author": "Henrique (@PoxaRicky) <https://github.com/PoxaRicky>",
+  "homepage": "https://github.com/PoxaRicky/Notare",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PoxaRicky/Notare.git"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node whatsapp/qr-server.cjs",
+    "cloud": "node whatsapp/server.cjs",
+    "test": "node --test tests/store.test.cjs tests/whatsapp.cjs tests/qr.cjs",
+    "test:ui": "node tests/fluxos.cjs && node tests/mobile.cjs && node --test tests/caixa.cjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.4",
+    "qrcode": "1.5.4",
+    "pino": "9.14.0"
+  }
+}

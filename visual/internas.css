@@ -1,0 +1,1359 @@
+/* ==========================================================================
+   Notare | Estilo clean Mongarde para telas secundárias e componentes internos
+   Carregado após visual/atendimento.css. Preserva a caixa principal (Atendimento)
+   e harmoniza Minha mesa, Clientes e pedidos, Equipe, Supervisão, Administração,
+   Login, Ficha/DAJE/Protesto, Modais, Perfil, Alertas, Formulários e Tabelas
+   nos temas claro e escuro (html.night), desktop e mobile.
+   ========================================================================== */
+
+:root {
+  /* Alinhamento dos tokens legados de styles.css ao sistema Mongarde */
+  --bg-canvas: var(--fog);
+  --bg-surface: var(--paper);
+  --bg-subtle: var(--soft);
+  --bg-hover: #eceef3;
+  --bg-active: #e4e7ef;
+  --border-hairline: var(--line);
+  --border-strong: #d5dae4;
+  --text-primary: var(--ink);
+  --text-secondary: #373d49;
+  --text-muted: var(--muted);
+
+  --font-sans: Jakarta, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: Jakarta, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: Plex, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Estados semânticos discretos (claro — WCAG AA >= 4.5:1) */
+  --st-ok-fg: #145a3a;
+  --st-ok-bg: #e7f6ee;
+  --st-ok-bd: #c6e9d6;
+  --st-ok-dot: #1a8352;
+
+  --st-warn-fg: #7a4508;
+  --st-warn-bg: #fef4df;
+  --st-warn-bd: #f3d79e;
+  --st-warn-dot: #c4760e;
+
+  --st-err-fg: #8f2418;
+  --st-err-bg: #ffe7e1;
+  --st-err-bd: #f6c3b6;
+  --st-err-dot: #c83e2b;
+
+  --st-info-fg: #1b4372;
+  --st-info-bg: #eaf2fc;
+  --st-info-bd: #c7dcf4;
+  --st-info-dot: #2d6bc4;
+
+  --st-neutral-fg: #3b4250;
+  --st-neutral-bg: #eef0f5;
+  --st-neutral-bd: #dde1ea;
+  --st-neutral-dot: #606775;
+
+  --coral-bg: #ffe3db;
+  --coral-fg: #922a15;
+  --coral-bd: #f7c0b0;
+  --ring-focus: #5a7de0;
+  --shadow-sm: 0 2px 10px rgba(25, 34, 58, 0.04);
+  --shadow-md: 0 8px 26px rgba(25, 34, 58, 0.08);
+  --shadow-lg: 0 20px 56px rgba(17, 24, 39, 0.16);
+}
+
+html.night {
+  --bg-hover: #2c313a;
+  --bg-active: #353b46;
+
+  /* Estados semânticos em tema escuro (WCAG AA >= 7:1) */
+  --st-ok-fg: #8ee0b5;
+  --st-ok-bg: #1c3127;
+  --st-ok-bd: #2b4e3d;
+  --st-ok-dot: #57c98f;
+
+  --st-warn-fg: #ffd791;
+  --st-warn-bg: #362a1b;
+  --st-warn-bd: #564227;
+  --st-warn-dot: #f0ab44;
+
+  --st-err-fg: #ffaea3;
+  --st-err-bg: #3a2120;
+  --st-err-bd: #5e3330;
+  --st-err-dot: #f06d5b;
+
+  --st-info-fg: #a6ceff;
+  --st-info-bg: #1d2b3e;
+  --st-info-bd: #2e4564;
+  --st-info-dot: #65a2f5;
+
+  --st-neutral-fg: #d5dae3;
+  --st-neutral-bg: #2c313a;
+  --st-neutral-bd: #414855;
+  --st-neutral-dot: #9aa3b2;
+
+  --note-bg: #3b3125;
+  --note-bd: #6b5636;
+  --note-fg: #ffe0a7;
+
+  --coral-bg: #3d221d;
+  --coral-fg: #ffb196;
+  --coral-bd: #66382f;
+  --ring-focus: #82a4ff;
+
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.34);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 22px 58px rgba(0, 0, 0, 0.56);
+}
+
+html.night input,
+html.night select,
+html.night textarea {
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   Foco acessível, tipografia e utilidades compartilhadas
+   ========================================================================== */
+.page-view :focus-visible,
+.team-layout :focus-visible,
+#inbox-pane-sheet :focus-visible,
+.modal-card :focus-visible,
+.login-screen :focus-visible,
+.profile-menu :focus-visible,
+.banners-bar :focus-visible {
+  outline: 2.5px solid var(--ring-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.skip-link {
+  background: var(--ink);
+  color: var(--paper);
+  border: 2px solid var(--ring-focus);
+  border-radius: 999px;
+  font-family: var(--font-sans);
+}
+
+/* Scrollbar discreta no tema escuro */
+html.night ::-webkit-scrollbar-thumb {
+  background: #444b57;
+}
+html.night ::-webkit-scrollbar-thumb:hover {
+  background: #5c6575;
+}
+
+/* ==========================================================================
+   Botões, badges e formulários (telas secundárias, ficha, modais, login, perfil)
+   Usa :where() no container para evitar especificidade excessiva de ID
+   e preservar integralmente a caixa principal de atendimento.css
+   ========================================================================== */
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 14px;
+  box-shadow: none;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: var(--border-strong);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  color: var(--paper);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-ok {
+  background: var(--st-ok-bg);
+  border-color: var(--st-ok-bd);
+  color: var(--st-ok-fg);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-ok:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st-ok-bg) 82%, var(--st-ok-dot));
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-warn {
+  background: var(--st-warn-bg);
+  border-color: var(--st-warn-bd);
+  color: var(--st-warn-fg);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-warn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st-warn-bg) 82%, var(--st-warn-dot));
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-danger {
+  background: var(--st-err-bg);
+  border-color: var(--st-err-bd);
+  color: var(--st-err-fg);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st-err-bg) 82%, var(--st-err-dot));
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-ghost:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--ink);
+  border-color: transparent;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-sm {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-xs {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .btn-block {
+  border-radius: 14px;
+}
+
+/* Badges limpos e consistentes nos dois temas */
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--st-neutral-bd);
+  background: var(--st-neutral-bg);
+  color: var(--st-neutral-fg);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge-ok {
+  background: var(--st-ok-bg);
+  color: var(--st-ok-fg);
+  border-color: var(--st-ok-bd);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge-warn {
+  background: var(--st-warn-bg);
+  color: var(--st-warn-fg);
+  border-color: var(--st-warn-bd);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge-err {
+  background: var(--st-err-bg);
+  color: var(--st-err-fg);
+  border-color: var(--st-err-bd);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge-info {
+  background: var(--st-info-bg);
+  color: var(--st-info-fg);
+  border-color: var(--st-info-bd);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen, .profile-menu, .banners-bar) .badge-dark {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+/* Formulários e campos */
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .input,
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .select,
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .textarea {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 9px 12px;
+  color: var(--ink);
+  font-size: 13.5px;
+  transition: border-color 0.16s, background-color 0.16s, box-shadow 0.16s;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .input::placeholder,
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .input:focus,
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .select:focus,
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .textarea:focus {
+  background: var(--paper);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring-focus) 22%, transparent);
+}
+
+:where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .input[readonly] {
+  opacity: 0.85;
+}
+
+.page-view .search-box .input {
+  height: 42px;
+  border-radius: 14px;
+  padding-left: 38px;
+  border-color: transparent;
+}
+
+.page-view .search-box svg {
+  left: 12px;
+  color: var(--muted);
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.field-help {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.perm-check {
+  color: var(--text-secondary);
+  gap: 7px;
+}
+
+.perm-check input[type="checkbox"],
+.checklist-item input[type="checkbox"] {
+  accent-color: var(--ink);
+}
+
+html.night .perm-check input[type="checkbox"],
+html.night .checklist-item input[type="checkbox"] {
+  accent-color: #82a4ff;
+}
+
+/* ==========================================================================
+   Telas de página inteira: Minha mesa, Clientes e pedidos, Supervisão, Administração
+   ========================================================================== */
+.page-view {
+  background: transparent;
+  padding: 16px 18px 32px;
+  scrollbar-width: thin;
+}
+
+@media (min-width: 961px) {
+  .page-view {
+    padding: 4px 4px 28px;
+  }
+}
+
+.page-container {
+  max-width: 1360px;
+  gap: 16px;
+}
+
+.page-header {
+  align-items: center;
+  padding: 2px 4px 4px;
+}
+
+.page-title {
+  font-family: var(--font-sans);
+  font-size: clamp(22px, 2.2vw, 27px);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.page-desc {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+/* Indicadores KPI arredondados com destaque coral no item mais crítico */
+.kpi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+}
+
+.kpi-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
+  gap: 5px;
+  transition: transform 0.16s, border-color 0.16s;
+}
+
+.kpi-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+}
+
+.kpi-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.kpi-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Destaque coral discreto: "Retornos hoje / atrasados" (5º KPI em Minha mesa)
+   e "Espera mais antiga" (1º KPI em Supervisão, grid de 4 KPIs) */
+.kpi-grid:has(> .kpi-card:nth-child(5)) > .kpi-card:nth-child(5),
+.kpi-grid:not(:has(> .kpi-card:nth-child(5))) > .kpi-card:first-child {
+  background: color-mix(in srgb, var(--coral-bg) 50%, var(--paper));
+  border-color: var(--coral-bd);
+}
+
+.kpi-grid:has(> .kpi-card:nth-child(5)) > .kpi-card:nth-child(5) .kpi-label,
+.kpi-grid:has(> .kpi-card:nth-child(5)) > .kpi-card:nth-child(5) .kpi-value,
+.kpi-grid:not(:has(> .kpi-card:nth-child(5))) > .kpi-card:first-child .kpi-label,
+.kpi-grid:not(:has(> .kpi-card:nth-child(5))) > .kpi-card:first-child .kpi-value {
+  color: var(--coral-fg);
+}
+
+/* Cartões limpos e com respiro */
+.page-view .card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow);
+}
+
+.page-view .card-title {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+
+.page-view .card-subtitle {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+
+.page-view .sheet-section {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px 15px;
+}
+
+.page-view blockquote {
+  background: var(--soft) !important;
+  border-left: 3px solid var(--ink) !important;
+  border-radius: 14px;
+  padding: 12px 14px !important;
+  color: var(--text-secondary) !important;
+}
+
+.empty-state {
+  padding: 40px 22px;
+  color: var(--muted);
+}
+
+.empty-state-title {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+/* Tabelas limpas */
+.table-wrap {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+.card .table-wrap {
+  border-radius: 15px;
+  box-shadow: none;
+}
+
+.data-table {
+  font-size: 12.5px;
+}
+
+.data-table th {
+  background: var(--soft);
+  color: var(--muted);
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.data-table td {
+  padding: 11px 11px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.data-table tbody tr {
+  transition: background-color 0.14s;
+}
+
+.data-table tbody tr:hover {
+  background: var(--soft);
+}
+
+/* Subabas de Administração em cápsula Mongarde */
+.subtabs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  align-self: flex-start;
+}
+
+.subtab {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  min-height: 34px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.subtab:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.subtab.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Destaque da Liberação Geral Reversível */
+.unlock-hero {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink);
+  border-radius: 22px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow);
+}
+
+.unlock-hero.is-active {
+  background: var(--st-warn-bg);
+  border-color: var(--st-warn-bd);
+  border-left-color: var(--st-warn-dot);
+}
+
+/* ==========================================================================
+   Equipe (Chat Interno Separado do WhatsApp)
+   ========================================================================== */
+.team-layout {
+  background: transparent;
+}
+
+@media (min-width: 961px) {
+  .team-layout {
+    grid-template-columns: clamp(248px, 22vw, 304px) minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .team-sidebar,
+  .team-main {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+}
+
+.team-sidebar {
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+  padding: 16px 12px;
+  gap: 16px;
+  scrollbar-width: thin;
+}
+
+.team-section-label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 0 10px 6px;
+}
+
+.team-channel-btn {
+  padding: 9px 12px;
+  min-height: 38px;
+  border: 0;
+  border-radius: 13px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.team-channel-btn:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.team-channel-btn.active {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.team-channel-btn > span:last-child {
+  opacity: 1 !important;
+  font-family: var(--font-mono);
+}
+
+.team-main {
+  background: var(--paper);
+}
+
+.team-main .pane-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.team-main .pane-title {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.team-banner {
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-secondary);
+  padding: 8px 20px;
+  font-size: 12px;
+}
+
+.team-messages {
+  background: var(--soft);
+  padding: 18px 20px;
+  gap: 12px;
+  scrollbar-width: thin;
+}
+
+.team-msg .avatar-circle.avatar-dark {
+  width: 34px;
+  height: 34px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11.5px;
+}
+
+.team-msg-body {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  border-top-left-radius: 6px;
+  padding: 11px 15px;
+  box-shadow: 0 2px 6px rgba(16, 22, 34, 0.04);
+}
+
+.team-msg-head strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.team-main .composer {
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  padding: 12px 18px 14px;
+}
+
+.team-main #team-msg-input {
+  border-radius: 999px;
+  padding: 9px 16px;
+}
+
+/* ==========================================================================
+   Ficha do Contato, Pedidos, DAJE, Protesto e Histórico (#inbox-pane-sheet)
+   ========================================================================== */
+#inbox-pane-sheet {
+  background: var(--paper);
+}
+
+#inbox-pane-sheet .sheet-ref {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+#inbox-pane-sheet .sheet-tabs {
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 10px;
+  gap: 5px;
+}
+
+#inbox-pane-sheet .sheet-tab {
+  border: 0;
+  border-bottom: 0;
+  border-radius: 999px;
+  padding: 7px 10px;
+  min-height: 34px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+}
+
+#inbox-pane-sheet .sheet-tab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--paper) 65%, transparent);
+}
+
+#inbox-pane-sheet .sheet-tab.active {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(17, 19, 24, 0.1);
+}
+
+#inbox-pane-sheet .sheet-body {
+  background: var(--soft);
+  padding: 14px;
+  gap: 12px;
+  scrollbar-width: thin;
+}
+
+#inbox-pane-sheet .sheet-section {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 14px 15px;
+  box-shadow: 0 1px 4px rgba(16, 22, 34, 0.03);
+}
+
+#inbox-pane-sheet .sheet-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+#inbox-pane-sheet .person-row {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+#inbox-pane-sheet .order-card {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 13px;
+  margin-bottom: 10px;
+}
+
+#inbox-pane-sheet .order-ref {
+  color: var(--muted);
+}
+
+#inbox-pane-sheet .order-title {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+#inbox-pane-sheet .meta-kv {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 7px 9px;
+}
+
+#inbox-pane-sheet .meta-v {
+  color: var(--ink);
+}
+
+#inbox-pane-sheet .daje-card {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 11px 12px;
+}
+
+#inbox-pane-sheet .daje-number {
+  color: var(--ink);
+}
+
+#inbox-pane-sheet .checklist-item {
+  border-bottom-color: var(--line);
+  padding: 6px 0;
+  color: var(--ink);
+}
+
+/* Abas mobile da caixa (Fila / Conversa / Ficha & DAJE) */
+.inbox-mobile-tabs {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.inbox-mobile-tab {
+  border: 0;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.inbox-mobile-tab.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* ==========================================================================
+   Menu de perfil (#profile-menu) e avatar no rodapé lateral
+   ========================================================================== */
+@media (min-width: 961px) {
+  .topbar .profile-trigger {
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .topbar .profile-trigger:hover {
+    background: var(--paper);
+    border-color: var(--border-strong);
+  }
+
+  .topbar .profile-trigger .avatar-circle {
+    background: var(--soft);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+}
+
+.profile-menu {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+  padding: 8px;
+  width: min(320px, calc(100vw - 16px));
+}
+
+.profile-menu-header {
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-menu-title {
+  color: var(--muted);
+}
+
+.profile-menu-sub {
+  color: var(--text-secondary);
+}
+
+.profile-option {
+  border-radius: 13px;
+  padding: 9px 10px;
+  color: var(--ink);
+  border: 1px solid transparent;
+}
+
+.profile-option:hover {
+  background: var(--soft);
+}
+
+.profile-option.selected {
+  background: var(--soft);
+  border-color: var(--ink);
+}
+
+.profile-option .avatar-circle.avatar-dark {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.profile-option .avatar-circle.avatar-soft {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.profile-option-name {
+  color: var(--ink);
+}
+
+.profile-option-role {
+  color: var(--muted);
+}
+
+.profile-menu-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+/* ==========================================================================
+   Modais (#modal-root, .modal-card)
+   ========================================================================== */
+.modal-root {
+  background: rgba(11, 13, 18, 0.56);
+  backdrop-filter: blur(5px);
+}
+
+.modal-card {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: var(--shadow-lg);
+}
+
+.modal-head {
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-title {
+  font-family: var(--font-sans);
+  font-size: 17.5px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.modal-head [data-modal-close] {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--ink);
+}
+
+.modal-body {
+  padding: 18px 22px;
+  color: var(--ink);
+  scrollbar-width: thin;
+}
+
+.modal-body .daje-card {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 11px 13px;
+}
+
+.modal-foot {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  background: var(--soft);
+  gap: 8px;
+}
+
+/* ==========================================================================
+   Alertas, faixas de status (liberação geral / fora do expediente) e toasts
+   ========================================================================== */
+.strip-unlock,
+.strip-afterhours {
+  border-radius: 16px;
+  border: 1px solid var(--st-warn-bd);
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.strip-afterhours {
+  border-color: var(--st-info-bd);
+}
+
+@media (max-width: 960px) {
+  .strip-unlock,
+  .strip-afterhours {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    margin-bottom: 0;
+  }
+}
+
+:is(.page-view, #inbox-pane-sheet, .modal-card) .chat-notice-bar {
+  border-radius: 14px;
+  padding: 10px 13px;
+  font-size: 12.5px;
+}
+
+.chat-notice-warn {
+  background: var(--st-warn-bg);
+  border-color: var(--st-warn-bd);
+  color: var(--st-warn-fg);
+}
+
+.chat-notice-info {
+  background: var(--st-info-bg);
+  border-color: var(--st-info-bd);
+  color: var(--st-info-fg);
+}
+
+.chat-notice-err {
+  background: var(--st-err-bg);
+  border-color: var(--st-err-bd);
+  color: var(--st-err-fg);
+}
+
+.toast {
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--paper);
+  box-shadow: var(--shadow-lg);
+}
+
+.toast.toast-ok {
+  border-left-color: #22c55e;
+}
+
+.toast.toast-warn {
+  border-left-color: #f59e0b;
+}
+
+.toast.toast-err {
+  border-left-color: #ef4444;
+}
+
+/* ==========================================================================
+   Tela de Login de Demonstração (#login-screen)
+   ========================================================================== */
+.login-screen {
+  background: var(--fog);
+  color: var(--ink);
+}
+
+.login-shell {
+  max-width: 940px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  box-shadow: var(--shadow-lg);
+}
+
+.login-brand-side {
+  background: #111318;
+  color: #f5f6f8;
+  padding: 34px 30px;
+  border-right: 1px solid var(--line);
+}
+
+html.night .login-brand-side {
+  background: #16181d;
+}
+
+.login-brand-img {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.login-brand-title {
+  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+
+.login-brand-sub {
+  color: #c2c8d2;
+}
+
+.login-form-side {
+  padding: 30px 32px;
+  gap: 18px;
+  background: var(--paper);
+}
+
+.login-form-side h2 {
+  font-family: var(--font-sans) !important;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.login-accounts-grid {
+  gap: 10px;
+}
+
+.login-account-card {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 11px 12px;
+  color: var(--ink);
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+}
+
+.login-account-card:hover:not(:disabled) {
+  background: var(--paper);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.login-account-card.selected {
+  background: var(--paper);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.login-account-card .avatar-circle.avatar-dark {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.login-account-card .avatar-circle.avatar-soft {
+  background: var(--line);
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   Responsividade Mobile (<= 960px e <= 600px) — telas secundárias e overlays
+   ========================================================================== */
+@media (max-width: 960px) {
+  .page-view {
+    padding: 14px 12px 28px;
+  }
+
+  .page-view .card,
+  .unlock-hero {
+    border-radius: 18px;
+    padding: 16px;
+  }
+
+  .kpi-card {
+    border-radius: 16px;
+    padding: 14px 15px;
+  }
+
+  .team-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .team-sidebar {
+    max-height: 150px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 10px;
+    gap: 10px;
+  }
+
+  .team-main .pane-header {
+    padding: 12px 14px;
+  }
+
+  .team-banner {
+    padding: 7px 14px;
+  }
+
+  .team-messages {
+    padding: 12px 14px;
+  }
+
+  .team-main .composer {
+    padding: 10px 12px;
+  }
+
+  .login-shell {
+    border-radius: 22px;
+  }
+
+  .login-form-side {
+    padding: 22px 20px;
+  }
+}
+
+@media (max-width: 600px) {
+  .page-view {
+    padding: 12px 10px 24px;
+  }
+
+  .page-header {
+    gap: 10px;
+  }
+
+  .page-title {
+    font-size: 21px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .kpi-grid:has(> .kpi-card:nth-child(5)) > .kpi-card:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+
+  .kpi-card {
+    padding: 12px 13px;
+    border-radius: 16px;
+  }
+
+  .kpi-value {
+    font-size: 23px;
+  }
+
+  .team-sidebar {
+    max-height: 112px;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .team-main .pane-header {
+    padding: 10px 12px;
+  }
+
+  .team-banner {
+    padding: 5px 12px;
+    font-size: 11px;
+  }
+
+  .toast-root {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+
+  .page-view .card,
+  .unlock-hero {
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .subtabs {
+    border-radius: 16px;
+    width: 100%;
+    padding: 4px;
+  }
+
+  .subtab {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .table-wrap {
+    border-radius: 14px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 9px 10px;
+  }
+
+  .modal-root {
+    padding: 10px;
+  }
+
+  .modal-card {
+    border-radius: 20px;
+    max-height: 92dvh;
+  }
+
+  .modal-head,
+  .modal-body,
+  .modal-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .login-screen {
+    padding: 12px;
+    align-items: flex-start;
+  }
+
+  .login-brand-side {
+    padding: 18px 16px;
+  }
+
+  .login-form-side {
+    padding: 18px 16px;
+    gap: 14px;
+  }
+
+  #inbox-pane-sheet .sheet-body {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  #inbox-pane-sheet .sheet-section {
+    border-radius: 15px;
+    padding: 12px;
+  }
+
+  #inbox-pane-sheet .order-card {
+    border-radius: 13px;
+    padding: 11px;
+  }
+
+  /* Garante 16px nos campos para evitar zoom automático no Safari iOS */
+  :where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .input,
+  :where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .select,
+  :where(.page-view, .team-layout, #inbox-pane-sheet, .modal-card, .login-screen) .textarea {
+    font-size: 16px !important;
+  }
+}
+
+@media (max-width: 340px) {
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

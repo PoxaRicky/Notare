@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Notare — Guia de Treinamento (Tabelionato de Notas e Protesto de Casa Nova – BA)</title>
+  <style>
+    :root {
+      --ink-black: #0a0a0b;
+      --ink-dark: #18181b;
+      --ink-border-dark: rgba(255, 255, 255, 0.16);
+      --bg-canvas: #f5f5f4;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8f8f7;
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --text-primary: #111113;
+      --text-secondary: #3f3f46;
+      --text-muted: #64646c;
+
+      --ok-fg: #14532d;
+      --ok-bg: #f0fdf4;
+      --ok-bd: #bbf7d0;
+
+      --warn-fg: #78350f;
+      --warn-bg: #fffbeb;
+      --warn-bd: #fde68a;
+
+      --err-fg: #7f1d1d;
+      --err-bg: #fef2f2;
+      --err-bd: #fecaca;
+
+      --info-fg: #1e3a5f;
+      --info-bg: #f0f5fa;
+      --info-bd: #cbd5e1;
+
+      --note-fg: #713f12;
+      --note-bg: #fefce8;
+      --note-bd: #fde047;
+
+      --font-serif: Georgia, 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif;
+      --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+      --font-mono: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      background: var(--bg-canvas);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: #ffffff;
+      color: var(--ink-black);
+      padding: 8px 14px;
+      font-weight: 600;
+      z-index: 100;
+    }
+    .skip-link:focus {
+      left: 12px;
+      top: 12px;
+      outline: 2px solid var(--ink-black);
+    }
+
+    /* Institutional Header */
+    .topbar {
+      background: var(--ink-black);
+      color: #fafafa;
+      border-bottom: 1px solid var(--ink-border-dark);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .topbar-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: inherit;
+      min-width: 0;
+    }
+
+    .brand-emblem {
+      width: 42px;
+      height: 42px;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: #000000;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand-emblem img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 54%;
+      display: block;
+    }
+
+    .brand-title {
+      font-family: var(--font-serif);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      line-height: 1.15;
+      color: #ffffff;
+      display: block;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: #b4b4bc;
+      display: block;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .btn:hover {
+      background: #ececea;
+      border-color: var(--ink-black);
+    }
+
+    .btn-primary {
+      background: #ffffff;
+      color: var(--ink-black);
+      border-color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #e4e4e7;
+    }
+
+    .btn-ghost-dark {
+      background: transparent;
+      color: #fafafa;
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .btn-ghost-dark:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: #ffffff;
+    }
+
+    .btn-dark {
+      background: var(--ink-black);
+      color: #ffffff;
+      border-color: var(--ink-black);
+    }
+
+    .btn-dark:hover {
+      background: #27272a;
+    }
+
+    /* Layout Container */
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 20px 56px;
+    }
+
+    /* Hero & Critical Notice */
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 24px 26px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .hero-eyebrow {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: var(--ink-black);
+      color: #ffffff;
+      padding: 3px 9px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+
+    .hero h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(24px, 3vw, 31px);
+      line-height: 1.2;
+      margin: 0 0 10px;
+      color: var(--ink-black);
+    }
+
+    .hero p {
+      margin: 0 0 14px;
+      color: var(--text-secondary);
+      max-width: 78ch;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    /* Alerts */
+    .callout {
+      border-radius: var(--radius-md);
+      padding: 14px 18px;
+      margin: 16px 0;
+      border: 1px solid var(--border);
+      border-left-width: 4px;
+      background: var(--bg-surface);
+    }
+
+    .callout-title {
+      font-weight: 700;
+      margin: 0 0 4px;
+      font-size: 14.5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .callout p {
+      margin: 0;
+      font-size: 14px;
+    }
+
+    .callout-err {
+      background: var(--err-bg);
+      border-color: var(--err-bd);
+      border-left-color: #b91c1c;
+      color: var(--err-fg);
+    }
+
+    .callout-warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-bd);
+      border-left-color: #b45309;
+      color: var(--warn-fg);
+    }
+
+    .callout-info {
+      background: var(--info-bg);
+      border-color: var(--info-bd);
+      border-left-color: #1d4ed8;
+      color: var(--info-fg);
+    }
+
+    .callout-ok {
+      background: var(--ok-bg);
+      border-color: var(--ok-bd);
+      border-left-color: #15803d;
+      color: var(--ok-fg);
+    }
+
+    .callout-note {
+      background: var(--note-bg);
+      border-color: var(--note-bd);
+      border-left-color: #ca8a04;
+      color: var(--note-fg);
+    }
+
+    /* Clickable TOC */
+    .toc {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+      margin: 18px 0 26px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .toc h2 {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      margin: 0 0 12px;
+      color: var(--ink-black);
+    }
+
+    .toc-grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+      gap: 8px 14px;
+    }
+
+    .toc-grid a {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .toc-grid a:hover {
+      background: var(--ink-black);
+      color: #ffffff;
+      border-color: var(--ink-black);
+    }
+
+    .toc-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0.7;
+      flex-shrink: 0;
+    }
+
+    /* Guide Sections */
+    .guide-section {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 22px 24px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow-sm);
+      scroll-margin-top: 78px;
+    }
+
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .sec-head h2 {
+      font-family: var(--font-serif);
+      font-size: 21px;
+      line-height: 1.25;
+      margin: 0;
+      color: var(--ink-black);
+    }
+
+    .sec-kicker {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-right: 6px;
+    }
+
+    .back-top {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .back-top:hover {
+      color: var(--ink-black);
+      text-decoration: underline;
+    }
+
+    h3 {
+      font-family: var(--font-serif);
+      font-size: 16.5px;
+      margin: 18px 0 8px;
+      color: var(--ink-black);
+    }
+
+    p {
+      margin: 0 0 10px;
+    }
+
+    /* UI control tag */
+    .ui {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      font-size: 0.92em;
+      font-weight: 600;
+      color: var(--ink-black);
+      white-space: nowrap;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      vertical-align: middle;
+    }
+    .badge-ok { background: var(--ok-bg); border-color: var(--ok-bd); color: var(--ok-fg); }
+    .badge-warn { background: var(--warn-bg); border-color: var(--warn-bd); color: var(--warn-fg); }
+    .badge-err { background: var(--err-bg); border-color: var(--err-bd); color: var(--err-fg); }
+    .badge-info { background: var(--info-bg); border-color: var(--info-bd); color: var(--info-fg); }
+    .badge-dark { background: var(--ink-black); border-color: var(--ink-black); color: #ffffff; }
+
+    /* Ordered Steps */
+    .steps {
+      list-style: none;
+      counter-reset: step-counter;
+      margin: 10px 0 14px;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+
+    .steps li {
+      counter-increment: step-counter;
+      position: relative;
+      padding: 10px 14px 10px 44px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      font-size: 14.5px;
+    }
+
+    .steps li::before {
+      content: counter(step-counter);
+      position: absolute;
+      left: 12px;
+      top: 10px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--ink-black);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .bullet-list {
+      margin: 8px 0 12px;
+      padding-left: 20px;
+      display: grid;
+      gap: 6px;
+    }
+
+    /* Grids & Cards */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      background: var(--bg-subtle);
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 14.5px;
+      margin: 0 0 6px;
+      color: var(--ink-black);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 12px 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      background: var(--bg-surface);
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--bg-subtle);
+      font-weight: 700;
+      color: var(--ink-black);
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Exercise Checklist */
+    .check-list {
+      list-style: none;
+      margin: 10px 0 14px;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+
+    .check-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      font-size: 14px;
+    }
+
+    .check-box {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      margin-top: 3px;
+      border: 1.5px solid var(--ink-black);
+      border-radius: 3px;
+      flex-shrink: 0;
+      background: #ffffff;
+    }
+
+    /* FAQ */
+    .faq-grid {
+      display: grid;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .faq-item {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 13px 15px;
+      background: var(--bg-subtle);
+    }
+
+    .faq-q {
+      font-weight: 700;
+      color: var(--ink-black);
+      margin: 0 0 5px;
+      font-size: 14.5px;
+    }
+
+    .faq-a {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 28px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Responsive */
+    @media (max-width: 760px) {
+      .topbar-inner {
+        padding: 10px 14px;
+      }
+      .container {
+        padding: 14px 12px 40px;
+      }
+      .hero, .toc, .guide-section {
+        padding: 16px;
+      }
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      .ui {
+        white-space: normal;
+      }
+      th {
+        white-space: normal;
+      }
+    }
+
+    /* Print Styling */
+    @media print {
+      @page {
+        margin: 14mm;
+      }
+
+      body {
+        background: #ffffff;
+        color: #000000;
+        font-size: 11pt;
+        line-height: 1.42;
+      }
+
+      .topbar {
+        position: static;
+        background: #ffffff;
+        color: #000000;
+        border-bottom: 2px solid #000000;
+      }
+
+      .brand-title {
+        color: #000000;
+      }
+
+      .brand-sub {
+        color: #333333;
+      }
+
+      .brand-emblem {
+        border-color: #000000;
+      }
+
+      .topbar-actions,
+      .back-top,
+      .no-print,
+      .skip-link {
+        display: none !important;
+      }
+
+      .container {
+        max-width: 100%;
+        padding: 10px 0 0;
+      }
+
+      .hero, .toc, .guide-section {
+        box-shadow: none;
+        border: 1px solid #bdbdbd;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+        break-inside: avoid-page;
+      }
+
+      .guide-section {
+        break-inside: auto;
+      }
+
+      .sec-head, h3 {
+        break-after: avoid;
+      }
+
+      .steps li, .card, .callout, .faq-item, .check-list li, tr {
+        break-inside: avoid;
+      }
+
+      .toc-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 4px 10px;
+      }
+
+      .toc-grid a {
+        border: none;
+        background: transparent;
+        padding: 2px 0;
+      }
+
+      a {
+        color: #000000;
+      }
+
+      .steps li::before {
+        background: #000000;
+        color: #ffffff;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+  <link rel="stylesheet" href="visual/guia.css">
+</head>
+<body id="topo">
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html" title="Abrir o protótipo Notare">
+        <div class="brand-emblem">
+          <img src="marca.jpg" alt="Brasão do Tabelionato de Notas e Protesto de Casa Nova – BA">
+        </div>
+        <div>
+          <span class="brand-title">Notare</span>
+          <span class="brand-sub">Guia de Treinamento · Tabelionato de Notas e Protesto · Casa Nova – BA</span>
+        </div>
+      </a>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost-dark" onclick="window.print()">Imprimir / Salvar PDF</button>
+        <a class="btn btn-primary" href="index.html">Abrir Notare</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <section class="hero" aria-label="Apresentação do guia">
+      <span class="hero-eyebrow">Manual de Treinamento · Piloto</span>
+      <h1>Atendimento no Notare</h1>
+      <p>
+        Para começar, <a href="index.html" target="_blank" rel="noopener">abra o Notare em outra aba</a> e mantenha este guia à vista. Use apenas dados fictícios. Se já conhece as telas, vá direto ao exercício de 15 minutos na seção 13.
+      </p>
+      <div class="hero-meta">
+        <span class="pill">Escreventes e tabeliã substituta</span>
+        <span class="pill">Treinamento com dados fictícios</span>
+      </div>
+
+      <div class="callout callout-err" role="alert">
+        <div class="callout-title">Pratique apenas com os exemplos</div>
+        <p>
+          A demonstração funciona no navegador. Os exercícios não enviam mensagens externas. Não digite dados de clientes, documentos ou credenciais no treinamento.
+        </p>
+      </div>
+    </section>
+
+    <details class="guide-section real-guide">
+      <summary>WhatsApp real, privacidade e créditos</summary>
+      <p>No computador, abra <b>Mais</b> no menu lateral. No celular, abra o menu superior. Escolha <b>Créditos</b> para ver o autor e as licenças ou <b>Privacidade</b> para consultar o tratamento dos dados.</p>
+      <p>Para o teste real, use a caixa local separada. A conexão por QR via Baileys é não oficial e pode causar restrições. Use um número secundário sem dados de clientes.</p>
+      <ol class="steps">
+        <li>Em um computador com Node.js 22.12 ou superior, execute <b>Iniciar-WhatsApp.cmd</b>. Se a página não abrir, copie o endereço completo do terminal para o navegador desse computador. Esse endereço é pessoal. Não compartilhe.</li>
+        <li>Informe o telefone do cliente de teste com código do país e DDD, sua assinatura e clique em <b>Conectar WhatsApp</b>.</li>
+        <li>No celular do atendente, selecione <b>Aparelhos conectados → Conectar um aparelho</b>. Leia o QR na tela. Se já houver uma sessão válida, o Notare vai retomá-la automaticamente.</li>
+        <li>Com o celular autorizado, envie um texto para o número vinculado. Clique em <b>Assumir atendimento</b>, escreva a resposta e confirme o telefone e a assinatura antes de enviar.</li>
+        <li>Use <b>Desvincular e limpar</b> e confira a remoção em Aparelhos conectados. Fechar o terminal descarta as mensagens locais, mas preserva a sessão. Ao trocar de computador, escaneie um novo QR. Não copie os arquivos de autenticação.</li>
+      </ol>
+    </details>
+    <nav class="toc" aria-label="Sumário clicável do guia">
+      <h2>Sumário</h2>
+      <ol class="toc-grid">
+        <li><a href="#estado-vs-memoria"><span class="toc-num">01</span>Estado principal vs. módulos em memória</a></li>
+        <li><a href="#login-perfis"><span class="toc-num">02</span>Login demonstrativo e troca de perfil</a></li>
+        <li><a href="#assumir"><span class="toc-num">03</span>Assumir atendimento na fila</a></li>
+        <li><a href="#responder-assinatura"><span class="toc-num">04</span>Responder com assinatura automática</a></li>
+        <li><a href="#nota-vs-cliente"><span class="toc-num">05</span>Nota interna vs. mensagem ao cliente</a></li>
+        <li><a href="#transferencia"><span class="toc-num">06</span>Transferência com aceite e supervisão</a></li>
+        <li><a href="#equipe"><span class="toc-num">07</span>Equipe (chat interno separado)</a></li>
+        <li><a href="#pedidos"><span class="toc-num">08</span>Pedidos (principal e quadro Kanban)</a></li>
+        <li><a href="#daje"><span class="toc-num">09</span>DAJE manual (Notas)</a></li>
+        <li><a href="#protesto"><span class="toc-num">10</span>Protesto (fila própria e registro manual)</a></li>
+        <li><a href="#agenda"><span class="toc-num">11</span>Agenda de assinaturas e retornos</a></li>
+        <li><a href="#encerramento-restauracao"><span class="toc-num">12</span>Encerramento, retomada e restauração</a></li>
+        <li><a href="#exercicio"><span class="toc-num">13</span>Exercício prático com dados fictícios</a></li>
+        <li><a href="#duvidas"><span class="toc-num">14</span>Soluções de dúvidas frequentes</a></li>
+      </ol>
+    </nav>
+
+    <!-- 01. ESTADO PRINCIPAL VS SIMULAÇÕES ISOLADAS -->
+    <section id="estado-vs-memoria" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">01</span>Estado principal vs. simulações isoladas em memória</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        No <a href="index.html">Notare</a>, comece por <strong>Atendimento</strong>. Em <strong>Na fila</strong>, escolha uma pessoa e clique em <strong>Assumir atendimento</strong>. A lista <strong>Meus</strong> mostra as conversas que você assumiu. No computador, o menu fica à esquerda. Use <strong>Mais</strong> para ver Consultas, Simular triagem, Supervisão e Administração. No celular, abra o menu de três linhas.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Grupo no menu</th>
+              <th>Telas / botões exatos</th>
+              <th>Onde ficam os dados</th>
+              <th>Como restaurar</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge badge-dark">Estado principal</span></td>
+              <td>
+                <span class="ui">Atendimento</span>,
+                <span class="ui">Minha mesa</span>,
+                <span class="ui">Clientes e pedidos</span>,
+                <span class="ui">Equipe</span>,
+                <span class="ui">Supervisão</span> e
+                <span class="ui">Administração</span>
+              </td>
+              <td>
+                Salvos no navegador pelo adaptador <span class="mono">NotareStore</span> (chave <span class="mono">notare.demo.v1</span>). Todas essas seis telas compartilham as mesmas conversas, pedidos, guias DAJE, notas e auditoria.
+              </td>
+              <td>
+                Abra a seta ao lado de Dados fictícios, clique em <span class="ui">Restaurar</span> e confirme em <span class="ui">Restaurar agora</span>.
+              </td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-info">Simulações isoladas em memória</span></td>
+              <td>
+                <span class="ui">Agenda</span>,
+                <span class="ui">Pedidos</span>,
+                <span class="ui">Consultas</span> e
+                <span class="ui">Simular triagem</span>
+              </td>
+              <td>
+                Abrem em janela sobreposta com cabeçalho <span class="mono">NOTARE · Demonstração · dados fictícios</span> e botão <span class="ui">Fechar</span>. Mantêm dados próprios <strong>somente em memória</strong>: <strong>não sincronizam</strong> com o estado principal e voltam ao início ao recarregar a página.
+              </td>
+              <td>
+                Use o botão interno de cada janela (<span class="ui">Restaurar exemplos</span> em Agenda e Consultas, <span class="ui">Restaurar demonstração</span> em Pedidos ou <span class="ui">Reiniciar</span> em Simular triagem) ou recarregue a página.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout callout-info">
+        <div class="callout-title">Atenção ao navegar no celular e com várias abas</div>
+        <p>
+          Em telas pequenas, use o botão de menu (três linhas no canto superior esquerdo) para abrir a navegação e, dentro de <span class="ui">Atendimento</span>, alterne entre as abas <span class="ui">Fila</span>, <span class="ui">Conversa</span> e <span class="ui">Ficha &amp; DAJE</span>. Evite editar o estado principal em duas abas ao mesmo tempo: uma aba pode sobrescrever alterações da outra. Se o navegador bloquear armazenamento local, o estado principal também ficará apenas em memória durante a sessão.
+        </p>
+      </div>
+    </section>
+
+    <!-- 02. LOGIN E TROCA DE PERFIL -->
+    <section id="login-perfis" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">02</span>Login demonstrativo e troca de perfil</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        O estado principal já inicia conectado para agilizar o teste, mas permite alternar entre as <strong>seis contas fictícias</strong> da serventia a qualquer momento — seja pelo menu rápido ou pela tela de login demonstrativo.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Troca rápida de perfil (sem sair)</div>
+          <ol class="steps">
+        <li>Selecione suas iniciais no rodapé do menu lateral ou no alto da tela no celular.</li>
+            <li>No menu <span class="ui">Trocar perfil de demonstração (6 contas)</span>, clique na conta desejada.</li>
+            <li>Confirme a nova assinatura automática exibida no topo do menu e na caixa de resposta.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Entrar pela tela de login demonstrativo</div>
+          <ol class="steps">
+            <li>Clique em <span class="ui">Sair</span> junto ao perfil (ou em <span class="ui">Ir para tela de login</span> no rodapé do menu de perfil).</li>
+            <li>Na tela <span class="ui">LOGIN DE DEMONSTRAÇÃO</span>, selecione um dos cartões de conta ativa.</li>
+            <li>Confira o campo <span class="ui">Conta individual</span> e o <span class="ui">Código de 2º fator (simulado)</span> (já preenchido apenas para demonstração — não digite senhas reais) e clique em <span class="ui">Entrar na Conversas</span>.</li>
+          </ol>
+        </div>
+      </div>
+
+      <h3>Perfis fictícios disponíveis no estado principal</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Conta fictícia</th>
+              <th>Cargo</th>
+              <th>Filas visíveis por padrão</th>
+              <th>Painéis extras</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Mariana Alencar</strong></td>
+              <td>Escrevente de Notas</td>
+              <td>Procurações, Inventários, Escrituras</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><strong>Rafael Peixoto</strong></td>
+              <td>Escrevente de Notas</td>
+              <td>Procurações, Inventários</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><strong>Beatriz Sampaio</strong></td>
+              <td>Escrevente de Protesto</td>
+              <td>Protesto</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><strong>Lucas Santana</strong></td>
+              <td>Triagem e Recepção</td>
+              <td>Triagem (download de anexos bloqueado)</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><strong>Cláudia Nogueira</strong></td>
+              <td>Tabeliã Substituta</td>
+              <td>Todas (Notas, Protesto e Triagem)</td>
+              <td><span class="ui">Supervisão</span></td>
+            </tr>
+            <tr>
+              <td><strong>Henrique Vasconcelos</strong></td>
+              <td>Superadministrador</td>
+              <td>Todas (Notas, Protesto e Triagem)</td>
+              <td><span class="ui">Supervisão</span> e <span class="ui">Administração</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 03. ASSUMIR ATENDIMENTO -->
+    <section id="assumir" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">03</span>Assumir atendimento na fila</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        No Notare não existe distribuição automática: cada funcionário escolhe manualmente o próximo atendimento nas filas habilitadas ao seu perfil. Apenas <strong>um responsável ativo</strong> pode responder por conversa de cada vez.
+      </p>
+
+      <ol class="steps">
+        <li>Abra <span class="ui">Atendimento</span> (painel esquerdo <span class="ui">Conversas</span>) e selecione o filtro <span class="ui">Na fila</span> (ou clique no ícone de filtros e escolha <span class="ui">Notas</span>, <span class="ui">Protesto</span>, <span class="ui">Triagem</span>).</li>
+        <li>Clique em uma conversa com selo <span class="badge badge-warn">Na fila</span> — por exemplo, <span class="mono">ATD-2026-0136</span> (Escrituras) ou <span class="mono">ATD-2026-0145</span> (Protesto).</li>
+        <li>Clique em <span class="ui">Assumir atendimento</span> no cabeçalho da conversa. Você também pode assumir pela tela <span class="ui">Minha mesa</span>, no bloco <em>Fila habilitada para assumir</em> → botão <span class="ui">Assumir</span>.</li>
+        <li>Observe que o sistema passa o estado para <span class="badge badge-ok">Em atendimento</span>, registra seu nome em <strong>Responsável ativo</strong> e muda o assistente virtual para <strong>Bot: Pausado</strong>.</li>
+        <li>Se assumiu por engano e precisa devolver sem indicar colega específico, clique em <span class="ui">Devolver à fila</span> no cabeçalho da conversa.</li>
+      </ol>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">Conferência de identidade em telefone compartilhado</div>
+        <p>
+          Quando surgir a faixa amarela <span class="ui">Telefone compartilhado</span> na conversa (como em <span class="mono">ATD-2026-0142</span>), clique em <span class="ui">Conferir pessoas</span> para abrir a aba <span class="ui">Ficha &amp; Pedidos</span>. Só informe dados restritos após validar quem está falando e clicar em <span class="ui">Confirmar</span> ao lado da pessoa vinculada.
+        </p>
+      </div>
+    </section>
+
+    <!-- 04. RESPONDER COM ASSINATURA -->
+    <section id="responder-assinatura" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">04</span>Responder com assinatura automática</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        Toda resposta enviada ao cliente recebe automaticamente a assinatura individual da conta conectada (ex.: <span class="mono">Mariana Alencar — Escrevente de Notas</span>). O nome institucional não substitui a autoria do funcionário.
+      </p>
+
+      <ol class="steps">
+        <li>Com a conversa assumida por você, verifique se o compositor inferior está na aba <span class="ui">WhatsApp</span>.</li>
+        <li>Confira o nome e o cargo junto ao campo de resposta. A assinatura será incluída automaticamente.</li>
+        <li>Digite a resposta. Use o raio para escolher respostas rápidas, o clipe para PDF e o microfone para áudio. Envie pela seta ou use <span class="mono">Ctrl+Enter</span>.</li>
+        <li>Para simular o envio de documento, clique em <span class="ui">Anexar PDF</span>. Para simular voz, clique em <span class="ui">Enviar áudio</span>: o sistema envia automaticamente uma mensagem de texto identificando o remetente imediatamente antes do áudio.</li>
+      </ol>
+
+      <ul class="bullet-list">
+        <li><strong>Bloqueio de segurança da assinatura:</strong> abra os três pontos no cabeçalho da conversa. A opção <span class="ui">Simular falha de assinatura</span> existe para teste. Quando marcada, o Notare retém o envio para impedir que qualquer mensagem saia sem identificação do remetente.</li>
+        <li><strong>Falha de entrega (sem reenvio automático):</strong> se uma mensagem aparecer com <span class="badge badge-err">Falha na entrega</span> (exemplo pronto em <span class="mono">ATD-2026-0140</span>), confira primeiro o motivo antes de clicar em <span class="ui">Conferir e reenviar</span>.</li>
+        <li><strong>Simulação de eventos na conversa:</strong> o botão <span class="ui">Simular</span> no menu de três pontos da conversa permite testar nova mensagem do cliente (sem reiniciar o bot), mensagem duplicada do provedor (deduplicação) e falha de entrega.</li>
+      </ul>
+    </section>
+
+    <!-- 05. NOTA INTERNA VS CLIENTE -->
+    <section id="nota-vs-cliente" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">05</span>Nota interna vs. mensagem ao cliente</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        Na mesma conversa de <span class="ui">Atendimento</span>, o compositor possui duas abas bem diferenciadas por cor, rótulo e botão de envio para evitar envio acidental de comentários internos ao cliente:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Critério</th>
+              <th><span class="ui">WhatsApp</span></th>
+              <th><span class="ui">Nota interna</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Quem visualiza</strong></td>
+              <td>Cliente (simulado) e equipe com acesso à conversa.</td>
+              <td>Apenas a equipe interna. Confira o aviso <strong>Só a equipe pode ler</strong>.</td>
+            </tr>
+            <tr>
+              <td><strong>Aparência no compositor</strong></td>
+              <td>Aba WhatsApp, campo neutro e botão de envio com seta.</td>
+              <td>Aba Nota interna com cadeado, campo amarelo e seta âmbar.</td>
+            </tr>
+            <tr>
+              <td><strong>Quem pode usar</strong></td>
+              <td>Somente o <strong>responsável ativo</strong> pela conversa aberta.</td>
+              <td>Qualquer usuário com acesso à conversa (inclusive a <strong>Tabeliã Substituta</strong> orientando um escrevente sem tomar a titularidade).</td>
+            </tr>
+            <tr>
+              <td><strong>Quando usar</strong></td>
+              <td>Orientações oficiais, pedido de documentos, confirmação de etapas e retorno ao cliente.</td>
+              <td>Alertas sobre DAJE pendente, conferência de identidade, observações de minuta e passagem de turno.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout callout-note">
+        <div class="callout-title">Passo curto para registrar uma nota interna</div>
+        <p>
+          Clique na aba <span class="ui">Nota interna</span> no compositor, confirme o aviso <em>Só a equipe pode ler</em>, escreva a observação e clique em <span class="ui">Salvar nota interna</span>.
+        </p>
+      </div>
+    </section>
+
+    <!-- 06. TRANSFERÊNCIA COM ACEITE -->
+    <section id="transferencia" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">06</span>Transferência com aceite e atuação da Substituta</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>Se aparecer um aviso de alteração em outra aba, confira quem assumiu a conversa. Após o aceite, deixe a resposta com o novo responsável. Evite reenviar um rascunho antigo.</p>
+      <p>
+        Transferir uma conversa nunca abandona o cliente: até que o destino aceite, o <strong>responsável anterior permanece titular</strong>.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Para quem envia a transferência (Escrevente)</div>
+          <ol class="steps">
+            <li>No cabeçalho da conversa assumida, clique em <span class="ui">Transferir</span>.</li>
+            <li>Selecione a <span class="ui">Fila de destino</span> e o <span class="ui">Funcionário de destino</span> (o sistema valida se ele está habilitado para aquela fila).</li>
+            <li>Preencha o <span class="ui">Resumo interno obrigatório</span> com contexto e próxima ação e clique em <span class="ui">Enviar pedido de transferência</span>.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Para quem recebe o pedido (Destinatário)</div>
+          <ol class="steps">
+            <li>Localize o pedido no ícone de filtros, em <span class="ui">Transferências</span> de <span class="ui">Atendimento</span> ou em <span class="ui">Minha mesa</span> (bloco <em>Transferências aguardando seu aceite</em>).</li>
+            <li>Leia o resumo interno na faixa azul <span class="ui">Transferência pendente</span>.</li>
+            <li>Clique em <span class="ui">Aceitar</span> (a titularidade muda na hora e revoga o envio do remetente anterior) ou em <span class="ui">Recusar</span>, informando o <span class="ui">Motivo da recusa</span> e confirmando em <span class="ui">Confirmar recusa</span>.</li>
+          </ol>
+        </div>
+      </div>
+
+      <h3>Papel da Tabeliã Substituta (<span class="ui">Supervisão</span>)</h3>
+      <ol class="steps">
+        <li>Com o perfil <strong>Cláudia Nogueira</strong> (ou Henrique), clique em <span class="ui">Supervisão</span> no menu.</li>
+        <li>Acompanhe os indicadores (<span class="ui">Espera mais antiga</span>, <span class="ui">Transferências sem aceite</span>, <span class="ui">Mensagens com falha</span>, <span class="ui">Ausentes / Desativados</span>), o quadro <span class="ui">Alertas da supervisão</span> e a tabela <span class="ui">Filas por setor &amp; cobertura</span>.</li>
+        <li>Para destravar uma fila ou uma transferência parada, clique em <span class="ui">Redistribuir</span> na tabela <em>Redistribuição manual de atendimentos abertos</em>, escolha a fila, o novo responsável (ou devolver à fila), preencha a justificativa e clique em <span class="ui">Aplicar redistribuição</span>.</li>
+      </ol>
+    </section>
+
+    <!-- 07. EQUIPE -->
+    <section id="equipe" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">07</span>Equipe (chat interno separado do WhatsApp)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        Em <span class="ui">Equipe</span>, escolha um setor para falar com o grupo ou o nome de um colega para conversar em particular. Ao trocar de perfil, o sistema volta ao canal geral. Confira o destinatário antes de escrever. Como qualquer pessoa pode trocar de perfil na demonstração, nunca inclua informações confidenciais.
+      </p>
+
+      <ol class="steps">
+        <li>Clique em <span class="ui">Equipe</span> no menu.</li>
+        <li>Na coluna esquerda, escolha um canal por setor (<span class="ui">#geral</span>, <span class="ui">#notas</span>, <span class="ui">#protesto</span>, <span class="ui">#triagem</span>) ou clique no nome de um colega em <em>Conversas individuais (Equipe)</em>.</li>
+        <li>Se quiser referenciar um pedido, selecione-o em <span class="ui">Vincular a pedido (opcional)...</span>; se quiser chamar um colega, use <span class="ui">+ Inserir @menção...</span>.</li>
+        <li>Escreva sua mensagem e clique em <span class="ui">Enviar interno</span>. Quando houver pedido vinculado, qualquer colega pode clicar no botão <span class="ui">Abrir pedido PED-...</span> para saltar direto à conversa correspondente.</li>
+      </ol>
+    </section>
+
+    <!-- 08. PEDIDOS -->
+    <section id="pedidos" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">08</span>Pedidos (estado principal e quadro Kanban isolado)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        Uma mesma conversa de WhatsApp pode ter <strong>vários pedidos separados</strong> (por exemplo, uma procuração e uma escritura da mesma família). Cada referência interna (<span class="mono">PED-...</span> ou <span class="mono">REF-...</span>) organiza o trabalho da equipe e <strong>não substitui o protocolo oficial da serventia</strong>.
+      </p>
+
+      <h3>A) Pedidos no estado principal (<span class="ui">Atendimento</span>, <span class="ui">Minha mesa</span> e <span class="ui">Clientes e pedidos</span>)</h3>
+      <ol class="steps">
+        <li>Em <span class="ui">Atendimento</span>, clique no ícone de painel ao lado dos três pontos ou toque em <strong>Ficha &amp; DAJE</strong> no celular. Abra a aba <span class="ui">Ficha &amp; Pedidos</span>. Para criar outro pedido na mesma conversa, clique em <span class="ui">+ Novo pedido</span>, preencha fila, prazo, serviço, partes, referência Viz Wise (se Notas) e próxima ação, e clique em <span class="ui">Criar pedido</span>.</li>
+        <li>Em cada cartão de pedido, atualize <span class="ui">Etapa atual</span>, marque documentos recebidos em <em>Documentos &amp; pendências</em>, ou use <span class="ui">Alternar aguardo</span> (<span class="badge badge-info">Aguard. cliente</span> / <span class="badge badge-warn">Aguard. equipe</span>), <span class="ui">Editar ação</span> e <span class="ui">+ Pendência</span>.</li>
+        <li>Para pesquisar todos os pedidos liberados ao seu perfil, abra <span class="ui">Clientes e pedidos</span> no menu. Busque por nome, telefone, <span class="mono">PED-...</span>, <span class="mono">ATD-...</span>, Viz Wise ou número de DAJE, filtre por setor e aguardo e clique em <span class="ui">Conversa</span> ou <span class="ui">Editar</span>.</li>
+        <li>Em <span class="ui">Minha mesa</span>, acompanhe o bloco <em>Meus pedidos — Aguardando equipe vs. cliente</em> com destaque para prazos de hoje ou atrasados.</li>
+      </ol>
+
+      <h3>B) Quadro Kanban isolado em memória (<span class="ui">Pedidos</span> no menu)</h3>
+      <ol class="steps">
+        <li>Clique em <span class="ui">Pedidos</span> no menu para abrir a janela <span class="ui">Notare · Quadro de Pedidos Notariais</span>.</li>
+        <li>Abra <strong>Filtros</strong> para localizar pedidos por setor, responsável ou prazo. Em <strong>Indicadores</strong>, consulte os totais. Use <strong>Opções</strong> para restaurar a demonstração.</li><li>Arraste um cartão entre as oito etapas ou use o seletor de etapa. Abra o cartão para conferir a próxima ação, o checklist de cada parte e o histórico.</li>
+        <li>Use <span class="ui">+ Novo pedido</span> para testar criação de cartão fictício e <span class="ui">Fechar</span> (canto superior direito) para voltar ao painel principal.</li>
+      </ol>
+
+      <div class="callout callout-info">
+        <div class="callout-title">Lembrete de isolamento</div>
+        <p>
+          O quadro <span class="ui">Pedidos</span> do menu usa exemplos próprios (<span class="mono">REF-2026-0104</span> a <span class="mono">REF-2026-0124</span>) apenas em memória. O que você alterar nele não aparece em <span class="ui">Clientes e pedidos</span> nem em <span class="ui">Atendimento</span>.
+        </p>
+      </div>
+    </section>
+
+    <!-- 09. DAJE MANUAL -->
+    <section id="daje" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">09</span>DAJE manual (setor de Notas)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        No piloto, o controle de DAJE em Notas é <strong>exclusivamente de consulta manual de pagamento</strong>: o sistema não emite guia, não cobra e não calcula emolumentos.
+      </p>
+
+      <ol class="steps">
+        <li>Em <span class="ui">Atendimento</span>, selecione uma conversa com pedido de Notas (ex.: <span class="mono">ATD-2026-0142</span>) e abra a aba <span class="ui">DAJE</span> no painel direito (ou clique em <span class="ui">Gerenciar DAJE</span> no cartão do pedido).</li>
+        <li>Para vincular nova guia, clique em <span class="ui">+ Guia DAJE</span>, digite o número <strong>mantendo os zeros à esquerda</strong> (armazenado como texto, ex.: <span class="mono">0004831290</span>), confira a referência Viz Wise e clique em <span class="ui">Adicionar guia (A conferir)</span>.</li>
+        <li>Para conferir uma guia existente, clique em <span class="ui">Copiar número</span> e consulte a fonte autorizada usando <strong>sua própria conta individual</strong> (veja os detalhes em <span class="ui">Fontes oficiais</span>: <em>TJBA — Selo Digital</em> ou <em>Viz Wise — Módulo Notas</em>; links externos ficam desativados neste protótipo offline).</li>
+        <li>De volta ao Notare, clique em <span class="ui">Registrar conferência</span>, selecione a <span class="ui">Fonte consultada manualmente</span> e a <span class="ui">Situação retornada pela fonte</span> (<span class="ui">A conferir</span>, <span class="ui">Pago (confirmado)</span>, <span class="ui">Pagamento não localizado</span>, <span class="ui">Consulta indisponível</span> ou <span class="ui">Divergência</span>).</li>
+        <li>Descreva o retorno nas observações, marque a caixa confirmando a consulta individual na fonte e clique em <span class="ui">Registrar conferência manual</span>.</li>
+      </ol>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">Três regras críticas de DAJE</div>
+        <p>
+          <strong>1)</strong> Comprovante enviado pelo cliente no WhatsApp <strong>nunca</strong> confirma pagamento.
+          <strong>2)</strong> Quando houver várias guias no mesmo pedido (ex.: 1 de 2 guias pagas), a confirmação de uma guia não liquida as demais nem libera o ato automaticamente.
+          <strong>3)</strong> Se uma conferência posterior der <span class="ui">Consulta indisponível</span>, a <em>Última confirmação preservada</em> anterior continua gravada com data e operador.
+        </p>
+      </div>
+
+      <div class="callout callout-info">
+        <div class="callout-title">Módulo isolado <span class="ui">Consultas</span> (aba <span class="ui">Notas · DAJEs</span>)</div>
+        <p>
+          O botão <span class="ui">Consultas</span> no menu abre uma simulação dedicada de <strong>Consultas manuais</strong> em memória (pedidos fictícios <span class="mono">N-001</span> a <span class="mono">N-003</span>), onde é possível praticar <span class="ui">Vincular DAJE ao pedido</span>, <span class="ui">Copiar</span> e <span class="ui">Registrar conferência manual</span> sem alterar os pedidos do estado principal.
+        </p>
+      </div>
+    </section>
+
+    <!-- 10. PROTESTO -->
+    <section id="protesto" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">10</span>Protesto (fila própria e consulta manual)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        O setor de Protesto opera em fila própria (<span class="ui">Protesto</span>) e <strong>sem integração automática</strong> com sistema externo. Toda verificação feita no sistema interno de Protesto é registrada manualmente no pedido.
+      </p>
+
+      <ol class="steps">
+        <li>Com o perfil de Protesto (<strong>Beatriz Sampaio</strong>) ou supervisão (<strong>Cláudia Nogueira</strong>), filtre por <span class="ui">Protesto</span> em <span class="ui">Atendimento</span> e abra uma conversa (ex.: <span class="mono">ATD-2026-0145</span>).</li>
+        <li>Clique em <span class="ui">Assumir atendimento</span> caso ainda esteja na fila.</li>
+        <li>Na ficha do contato, abra a aba <span class="ui">Protesto manual</span> (ou clique em <span class="ui">Consulta manual</span> no cartão do pedido).</li>
+        <li>Clique em <span class="ui">+ Registrar consulta</span>, preencha <span class="ui">Referência / Número do título ou livro</span> (ex.: <span class="mono">DUP-2026-8831</span>), <span class="ui">Resultado observado na consulta manual</span> e <span class="ui">Próxima ação</span>.</li>
+        <li>Clique em <span class="ui">Salvar consulta manual</span>. O Notare grava automaticamente seu nome como responsável, data/hora, muda a etapa do pedido para <em>Consulta manual registrada</em> e alimenta a trilha de auditoria.</li>
+      </ol>
+
+      <p>
+        Também é possível praticar o registro manual de Protesto isoladamente em memória pelo botão <span class="ui">Consultas</span> do menu → aba <span class="ui">Protesto</span> (<span class="mono">P-001 · Protesto</span> → <span class="ui">Registrar consulta manual</span>).
+      </p>
+    </section>
+
+    <!-- 11. AGENDA E SIMULAR TRIAGEM -->
+    <section id="agenda" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">11</span>Agenda de assinaturas e retornos (e simulador de triagem)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        O botão <span class="ui">Agenda</span> no menu abre o módulo independente de <strong>Assinaturas e retornos</strong> (dados fictícios em memória, sem vínculo com <span class="ui">Atendimento</span>).
+      </p>
+
+      <ol class="steps">
+        <li>Clique em <span class="ui">Agenda</span> no menu.</li>
+        <li>Navegue pelo calendário usando <span class="ui">‹</span>, <span class="ui">›</span>, um dia específico ou <span class="ui">Hoje</span>. Alterne a lista à direita entre <span class="ui">Dia selecionado</span>, <span class="ui">Retornos vencidos</span> e <span class="ui">Em aberto</span>.</li>
+        <li>Para agendar, clique em <span class="ui">Novo retorno</span> ou <span class="ui">＋ Agendar assinatura</span>. Preencha todos os campos com dados fictícios (<em>Próxima ação</em> ou <em>Ato</em>, <em>Referência interna</em>, <em>Parte</em>, <em>Responsável</em>, <em>Data</em> e <em>Horário</em> futuros) e clique em <span class="ui">Agendar</span>. O módulo bloqueia horário no passado e conflito de horário para o mesmo responsável.</li>
+        <li>Em qualquer cartão da lista, clique em <span class="ui">Reagendar</span> (guarda o <em>Horário anterior</em>), <span class="ui">Concluir</span> ou <span class="ui">Reabrir</span>.</li>
+        <li>Para encerrar os testes na agenda, clique em <span class="ui">Restaurar exemplos</span> no rodapé (e confirme em <span class="ui">Restaurar</span>) ou clique em <span class="ui">Fechar</span> no topo direito.</li>
+      </ol>
+
+      <h3>Sobre o botão <span class="ui">Simular triagem</span></h3>
+      <p>
+        No computador, abra <strong>Mais → Simular triagem</strong>. No celular, procure <strong>Simular triagem</strong> no menu. Abra <strong>Cenários e regras</strong> para escolher um dos seis exemplos fictícios. Use <strong>Atalhos</strong> para testar eventos e abra <strong>Registro de eventos</strong> para conferir o encaminhamento. Para voltar de uma transferência ou de um encerramento, feche a janela interna primeiro.
+      </p>
+    </section>
+
+    <!-- 12. ENCERRAMENTO E RESTAURAÇÃO -->
+    <section id="encerramento-restauracao" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">12</span>Encerramento, retomada e restauração</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Encerrar e retomar um atendimento</div>
+          <ol class="steps">
+            <li>Na conversa aberta em <span class="ui">Atendimento</span>, abra os três pontos e clique em <span class="ui">Encerrar</span> no cabeçalho (disponível para o responsável ativo ou Supervisão).</li>
+            <li>Preencha o <span class="ui">Resultado do atendimento</span> e, se houver pedidos vinculados, a <span class="ui">Próxima ação nos pedido(s) em aberto</span>.</li>
+            <li>Clique em <span class="ui">Confirmar encerramento</span>. A conversa passa para o filtro <span class="ui">Encerrados</span> e o bot fica pronto para uma nova mensagem futura.</li>
+            <li>Precisa reabrir? Acesse o filtro <span class="ui">Encerrados</span>, abra a conversa e clique em <span class="ui">Retomar atendimento</span>.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Restaurar todo o ambiente de teste</div>
+          <ol class="steps">
+            <li><strong>Estado principal:</strong> abra a seta de <strong>Dados fictícios</strong>, clique em <span class="ui">Restaurar</span> e confirme em <span class="ui">Restaurar agora</span>. Todas as alterações salvas em <span class="mono">NotareStore</span> são limpas e o cenário fictício inicial é recarregado.</li>
+            <li><strong>Módulos isolados em memória:</strong> clique em <span class="ui">Restaurar exemplos</span> (Agenda e Consultas), <span class="ui">Restaurar demonstração</span> (Pedidos) ou <span class="ui">Reiniciar</span> (Simular triagem) — ou simplesmente recarregue a página.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- 13. EXERCÍCIO PRÁTICO -->
+    <section id="exercicio" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">13</span>Exercício prático guiado (15 min · dados fictícios)</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+      <p>
+        Abra <a href="index.html"><strong>index.html</strong></a> (se já fez testes antes, clique primeiro em <span class="ui">Restaurar</span> → <span class="ui">Restaurar agora</span>) e execute os quatro blocos abaixo marcando cada etapa concluída:
+      </p>
+
+      <h3>Parte A — Rotina de Escrevente de Notas (perfil: Mariana Alencar)</h3>
+      <ul class="check-list">
+        <li><span class="check-box" aria-hidden="true"></span><span>No seletor de perfil, troque o perfil para <strong>Mariana Alencar</strong> (Escrevente de Notas).</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="ui">Minha mesa</span>, localize a transferência pendente de <span class="mono">ATD-2026-0139</span> (<em>Antônia Ferreira Lima</em>) e clique em <span class="ui">Aceitar</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Vá em <span class="ui">Atendimento</span> → filtro <span class="ui">Na fila</span>, abra <span class="mono">ATD-2026-0136</span> (<em>Roberto Alves Teixeira</em>) e clique em <span class="ui">Assumir atendimento</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>No compositor, alterne para <span class="ui">Nota interna</span>, escreva <em>"Conferir certidão do imóvel antes da minuta"</em> e clique em <span class="ui">Salvar nota interna</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Volte para <span class="ui">WhatsApp</span>, clique em <span class="ui">Respostas rápidas</span>, escolha <em>Documentos iniciais — Escritura</em> e clique em <span class="ui">Enviar no WhatsApp</span> (confira sua assinatura automática na bolha).</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="ui">Agenda</span> no menu, clique em <span class="ui">＋ Agendar assinatura</span>, cadastre o ato fictício <em>"Escritura teste"</em>, Ref. <span class="mono">DEMO-099</span>, Parte <em>"Parte Teste"</em>, Responsável <em>"Equipe 1"</em> em uma data futura e clique em <span class="ui">Agendar</span>. Depois clique em <span class="ui">Fechar</span>.</span></li>
+      </ul>
+
+      <h3>Parte B — Rotina de Escrevente de Protesto (perfil: Beatriz Sampaio)</h3>
+      <ul class="check-list">
+        <li><span class="check-box" aria-hidden="true"></span><span>Troque o perfil para <strong>Beatriz Sampaio</strong> (Escrevente de Protesto). Note que somente a fila <span class="ui">Protesto</span> aparece.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="mono">ATD-2026-0145</span> (<em>Carlos Eduardo Mendes</em>) e clique em <span class="ui">Assumir atendimento</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Na ficha do contato, abra a aba <span class="ui">Protesto manual</span>, clique em <span class="ui">+ Registrar consulta</span>, preencha Referência <span class="mono">DUP-2026-8831</span>, Resultado <em>"Título em tríduo legal — teste fictício"</em> e Próxima ação <em>"Orientar pagamento ou sustação"</em>, e clique em <span class="ui">Salvar consulta manual</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="mono">ATD-2026-0140</span> (<em>Sérgio Barbosa Rocha</em>), observe a mensagem com <span class="badge badge-err">Falha na entrega</span> e clique em <span class="ui">Conferir e reenviar</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Encerre <span class="mono">ATD-2026-0140</span> clicando em <span class="ui">Encerrar</span>, registre resultado e próxima ação e confirme em <span class="ui">Confirmar encerramento</span>.</span></li>
+      </ul>
+
+      <h3>Parte C — Conferência de DAJE e Supervisão (perfil: Cláudia Nogueira)</h3>
+      <ul class="check-list">
+        <li><span class="check-box" aria-hidden="true"></span><span>Troque o perfil para <strong>Cláudia Nogueira</strong> (Tabeliã Substituta).</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Em <span class="ui">Atendimento</span>, abra <span class="mono">ATD-2026-0142</span> (<em>Maria Helena Costa</em>). Observe que o titular é Henrique (o envio ao WhatsApp fica bloqueado para Cláudia), mas você pode deixar uma <span class="ui">Nota interna</span> orientando a equipe.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Na aba <span class="ui">DAJE</span> do painel direito, localize a guia fictícia <span class="mono">0004829105</span> (<em>A conferir</em>), clique em <span class="ui">Registrar conferência</span>, simule o retorno manual na fonte <em>TJBA — Selo Digital</em>, marque a caixa de confirmação e salve.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="ui">Equipe</span> → canal <span class="ui">#notas</span>, vincule o pedido <span class="mono">PED-NOT-2026-081</span>, mencione <span class="mono">@Mariana Alencar</span> e clique em <span class="ui">Enviar interno</span>.</span></li>
+        <li><span class="check-box" aria-hidden="true"></span><span>Abra <span class="ui">Supervisão</span>, revise os alertas e clique em <span class="ui">Redistribuir</span> em um atendimento aberto para praticar a redistribuição auditada.</span></li>
+      </ul>
+
+      <h3>Parte D — Limpeza após o treinamento</h3>
+      <ul class="check-list">
+        <li><span class="check-box" aria-hidden="true"></span><span>Clique em <span class="ui">Restaurar</span> no canto superior direito e confirme em <span class="ui">Restaurar agora</span> para deixar o ambiente limpo para o próximo colega.</span></li>
+      </ul>
+    </section>
+
+    <!-- 14. SOLUÇÕES DE DÚVIDAS -->
+    <section id="duvidas" class="guide-section">
+      <div class="sec-head">
+        <h2><span class="sec-kicker">14</span>Soluções de dúvidas frequentes</h2>
+        <a class="back-top" href="#topo">↑ Topo</a>
+      </div>
+
+      <div class="faq-grid">
+        <article class="faq-item">
+          <p class="faq-q">1. O campo de resposta diz "Envio ao WhatsApp bloqueado". O que fazer?</p>
+          <p class="faq-a">
+            Há três causas normais: (a) a conversa ainda está <span class="ui">Na fila</span> — clique em <span class="ui">Assumir atendimento</span>; (b) outro colega é o responsável ativo — registre uma <span class="ui">Nota interna</span> ou solicite transferência/redistribuição; (c) a conversa está encerrada — clique em <span class="ui">Retomar atendimento</span>.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">2. Apareceu "Envio retido: falha ao aplicar a identificação do remetente".</p>
+          <p class="faq-a">
+            Desmarque a opção de teste <span class="ui">Simular falha de assinatura</span> no menu de três pontos da conversa. Ela existe para demonstrar que o sistema bloqueia envios sem assinatura válida.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">3. Não vejo atendimentos de outro setor (ou não consigo abrir Supervisão / Administração).</p>
+          <p class="faq-a">
+            Cada conta enxerga apenas as filas das suas especialidades. Confira qual perfil está ativo no canto superior direito: <span class="ui">Supervisão</span> é liberada para <strong>Cláudia Nogueira</strong> e <strong>Henrique Vasconcelos</strong>; <span class="ui">Administração</span> é restrita a <strong>Henrique Vasconcelos</strong> (salvo se a <em>Liberação geral</em> estiver ativa).
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">4. Agendei algo na Agenda ou movi um cartão em Pedidos/Consultas, mas não apareceu em Atendimento / Clientes e pedidos — e sumiu ao recarregar.</p>
+          <p class="faq-a">
+            Comportamento esperado do protótipo: <span class="ui">Agenda</span>, <span class="ui">Pedidos</span>, <span class="ui">Consultas</span> e <span class="ui">Simular triagem</span> são <strong>simulações isoladas em memória</strong>. Apenas <span class="ui">Atendimento</span>, <span class="ui">Minha mesa</span>, <span class="ui">Clientes e pedidos</span>, <span class="ui">Equipe</span>, <span class="ui">Supervisão</span> e <span class="ui">Administração</span> compartilham o estado principal salvo no navegador.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">5. O cliente mandou foto do comprovante de pagamento do DAJE. Posso marcar como "Pago (confirmado)"?</p>
+          <p class="faq-a">
+            <strong>Não.</strong> Comprovante enviado pelo WhatsApp não confirma liquidação. Sempre consulte guia por guia na fonte oficial (TJBA Selo Digital ou Viz Wise) com sua conta individual antes de atualizar o status manualmente.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">6. Solicitei transferência, mas meu nome continua como responsável.</p>
+          <p class="faq-a">
+            Está correto. A titularidade só muda quando o destinatário (ou a Supervisão) clicar em <span class="ui">Aceitar</span>. Se houver demora ou recusa, a <span class="ui">Supervisão</span> recebe alerta e pode redistribuir.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">7. O botão de visualizar anexo aparece "Bloqueado".</p>
+          <p class="faq-a">
+            O perfil <strong>Lucas Santana (Triagem e Recepção)</strong> não possui permissão de download de anexos por padrão. Troque para um perfil de Notas, Protesto ou Supervisão para testar a visualização de anexos fictícios.
+          </p>
+        </article>
+
+        <article class="faq-item">
+          <p class="faq-q">8. Fechei a janela e meus testes do estado principal não ficaram salvos (ou voltaram a uma versão antiga).</p>
+          <p class="faq-a">
+            Em navegação privativa/anônima ou quando o navegador bloqueia o armazenamento local, o <span class="mono">NotareStore</span> opera apenas em memória. Além disso, manter duas abas abertas ao mesmo tempo faz a última ação sobrescrever a outra. Para recomeçar de forma limpa, use <span class="ui">Restaurar</span> → <span class="ui">Restaurar agora</span>.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div>
+        <strong>Notare</strong> · Tabelionato de Notas e Protesto de Casa Nova – BA · Guia de treinamento do protótipo (dados exclusivamente fictícios).
+      </div>
+      <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn" href="#topo">Voltar ao topo</a>
+        <a class="btn btn-dark" href="index.html">Ir para o protótipo (index.html)</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

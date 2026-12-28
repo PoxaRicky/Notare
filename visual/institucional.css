@@ -1,0 +1,32 @@
+@media(min-width:961px){
+ .main-nav:not(.expanded) .info-nav{display:none}
+}
+.info-panel,.wa-card{background:var(--paper);color:var(--ink);font:14px/1.65 Jakarta,system-ui,sans-serif;border:1px solid var(--line);border-radius:25px;box-shadow:var(--shadow)}
+.info-panel{width:min(640px,96vw);max-height:90dvh;margin:auto;padding:0;overscroll-behavior:contain}
+.info-panel::backdrop{background:#10121977;backdrop-filter:blur(4px)}
+.info-panel[open],.info-content>h2{animation:slide-in .2s ease-out}
+.info-tabs{position:sticky;top:0;background:var(--paper);display:flex;align-items:center;padding:14px 18px;gap:4px;border-bottom:1px solid var(--line)}
+.info-tabs button{cursor:pointer;background:transparent;color:var(--muted);border:0;border-radius:24px;padding:10px 14px;font:600 13px Jakarta, sans-serif}
+.info-tabs .info-close{font-size:21px;margin-left:auto}
+.info-tabs button[aria-pressed=true],.inst-primary{color:var(--paper);background:var(--ink)}
+.info-content{padding:24px 30px 32px}
+.info-content h2,.wa-card h1{font-size:clamp(24px,4vw,32px);font-weight:500;letter-spacing:-1px;margin:2px 0 18px;line-height:1.3}
+.info-content p,.wa-card p{color:var(--muted);margin:8px 0 14px}
+.info-content :is(a:not(.inst-primary),summary),.wa-card a{font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.info-content summary{cursor:pointer;text-decoration:none!important;padding:14px 0}
+.info-content details{border-top:1px solid var(--line)}
+.eyebrow{font:600 11px Jakarta,sans-serif;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+.author-card{display:flex;align-items:center;gap:22px;padding:22px;border-radius:22px;background:var(--soft);margin-bottom:22px}
+.author-card img{border-radius:50%;object-fit:cover}
+.author-card h3{font-size:24px;margin:0;letter-spacing:-.7px}
+.setup-steps{padding-left:20px}
+.setup-steps li{padding-left:6px}
+.inst-primary,.wa-card button{cursor:pointer;display:inline-block;text-decoration:none;padding:12px 19px;border-radius:30px;font-weight:600;border:none}
+.inst-secondary{margin:10px;display:inline-block}
+@media(max-width:540px){
+ .info-content{padding:18px}
+ .info-tabs{padding:9px 4px;gap:0}
+ .info-tabs button{font-size:11px;padding:8px 6px;min-height:44px}
+ .author-card{padding:14px;gap:14px}
+ .author-card img{width:70px;height:70px}
+}

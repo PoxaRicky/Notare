@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notare · WhatsApp por QR</title>
+<link rel="stylesheet" href="/visual/atendimento.css">
+<link rel="stylesheet" href="/visual/institucional.css">
+<link rel="stylesheet" href="/caixa.css">
+<script defer src="/caixa.js"></script>
+</head><body>
+<main>
+  <header><strong>Notare</strong><span>WhatsApp · Piloto</span><button id="theme">Tema escuro</button></header>
+  <div class="wa-card">
+    <p role="alert" id="error"></p>
+    <section id="locked"><h1>Acesso local</h1><p>Execute Iniciar-WhatsApp.cmd ou npm start. Use o endereço privado completo exibido no terminal deste computador.</p></section>
+    <section id="setup" hidden>
+      <span class="eyebrow">Aparelho conectado · Baileys</span>
+      <h1>Teste uma conversa</h1>
+      <p>Use dois celulares. Vincule o WhatsApp de teste do atendente pelo QR e informe abaixo o número da pessoa que vai escrever para ele.</p>
+      <form id="credentials" autocomplete="off">
+        <label>Celular do cliente de teste<input name="peer" type="tel" required maxlength="25" placeholder="55 + DDD + número"></label>
+        <label>Assinatura em cada resposta<input name="signature" maxlength="80" required placeholder="Atendimento — Henrique"></label>
+        <button class="wide">Conectar WhatsApp</button>
+      </form>
+      <p class="fine">Conexão não oficial. Há risco de desconexão ou restrição da conta. Prefira um número secundário e dados fictícios. Um aparelho vinculado tem acesso à conta, mesmo com o filtro de teste do Notare. A sessão fica neste computador até a desvinculação.</p>
+    </section>
+    <section id="session" hidden>
+      <span class="eyebrow" id="status" role="status"></span>
+      <h1 id="title"></h1>
+      <p id="help"></p>
+      <img id="qr" alt="QR de uso privado para vincular o WhatsApp" hidden>
+      <button id="retry" hidden>Tentar novamente</button>
+      <div id="chat" hidden>
+        <div id="messages" role="log" aria-label="Mensagens de teste"></div>
+        <button id="claim" hidden>Assumir atendimento</button>
+        <button id="review" hidden>Conferi o envio no celular</button>
+        <form id="reply" hidden>
+          <label>Responder pelo WhatsApp<textarea id="text" rows="3" maxlength="3800" required placeholder="Escreva uma mensagem de teste"></textarea></label>
+          <small id="signature"></small>
+          <button>Enviar resposta</button>
+        </form>
+      </div>
+      <div class="qr-footer"><small id="peer"></small><button id="disconnect">Desvincular e limpar</button></div>
+      <p class="fine">Ao parar o servidor, as mensagens da caixa local são descartadas e a sessão vinculada permanece salva. Para revogar o acesso, desvincule aqui e confira no celular em Aparelhos conectados.</p>
+    </section>
+  </div>
+</main></body></html>
