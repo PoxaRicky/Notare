@@ -41,7 +41,7 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 }
 
-function makeMockChannel() {
+function makeMockChannel(archiveBytes = Buffer.from('%PDF-1.4\n%%ARQUIVO\n%%EOF')) {
   let handlers = {}
   return {
     get handlers() { return handlers },
@@ -51,7 +51,10 @@ function makeMockChannel() {
         async connect() { opts.onStatus({ status: 'online' }) },
         async disconnect() { opts.onStatus({ status: 'offline' }) },
         async close() {},
-        async send() { return 'ext-' + Date.now() }
+        async send() { return 'ext-' + Date.now() },
+        async downloadArchive() {
+          return { data: archiveBytes, name: 'escritura-antiga.pdf', mime: 'application/pdf' }
+        }
       }
     }
   }
@@ -130,6 +133,7 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
 
     // Simula mensagem recebida com anexo binario enquanto banco esta aberto em WAL
     const mediaBytes = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF')
+    const archiveBytes = Buffer.from('%PDF-1.4\n%%ARQUIVO\n%%EOF')
     await mock.handlers.onMessage({
       id: 'wamid-backup-1',
       phone: '5574999990001',
@@ -138,6 +142,31 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
       at: 1735460000000,
       media: { name: 'documento.pdf', mime: 'application/pdf', data: mediaBytes }
     })
+
+    // Simula historico sincronizado com anexo recuperado antes do backup
+    await mock.handlers.onHistory([{
+      phone: '5574999990001',
+      external: 'wamid-archive-1',
+      direction: 'in',
+      at: 1735450000000,
+      kind: 'document',
+      name: 'Cliente Ficticio',
+      text: '[Documento indisponível] escritura-antiga.pdf',
+      reference: Buffer.from('ref-backup-1')
+    }])
+    const histBefore = await api(base, 'GET', '/api/history?phone=5574999990001', { cookie })
+    assert.equal(histBefore.res.status, 200)
+    const archMsg = histBefore.body.messages.find(m => m.external === 'wamid-archive-1')
+    assert.ok(archMsg && archMsg.recoverable)
+    const recoverRes = await api(base, 'POST', '/api/action', {
+      cookie,
+      body: { action: 'recoverMedia', phone: '5574999990001', messageId: archMsg.id }
+    })
+    assert.equal(recoverRes.res.status, 200)
+    const histAfter = await api(base, 'GET', '/api/history?phone=5574999990001', { cookie })
+    const archRecovered = histAfter.body.messages.find(m => m.external === 'wamid-archive-1')
+    assert.ok(archRecovered?.media?.url)
+    const archiveMediaUrl = archRecovered.media.url
 
     const state1 = await api(base, 'GET', '/api/state', { cookie })
     assert.equal(state1.res.status, 200)
@@ -212,6 +241,11 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
     const mediaRes = await api(restoredBase, 'GET', `/api/media/${mediaId}`, { cookie: cookie2 })
     assert.equal(mediaRes.res.status, 200)
     assert.deepEqual(Buffer.from(mediaRes.body), mediaBytes)
+
+    // Valida que anexo recuperado do acervo tambem continua acessivel apos restauracao do backup
+    const archiveRes = await api(restoredBase, 'GET', archiveMediaUrl, { cookie: cookie2 })
+    assert.equal(archiveRes.res.status, 200)
+    assert.deepEqual(Buffer.from(archiveRes.body), archiveBytes)
   } finally {
     if (restoredServer) await restoredServer.shutdown()
     await server.shutdown()

@@ -63,21 +63,25 @@ test('API local, concorrência, mídia e reinício',async t=>{
   await loser.post('send',{chatId,text:'não'},403)
   await winner.post('record',{chatId,record:{type:'pedido',title:'Novo'}})
   await winner.post('send',{chatId,text:'sim'})
-  hooks.onReceipt({id:'id1',status:'read'})
+  hooks.onReceipt({id:'id2',status:'read'})
   await winner.post('transfer',{chatId,sector:'notas',ownerId:null})
   assert.equal((await winner.get(file)).status,403)
   const h=new Date().toLocaleString('pt-BR',{timeZone:'America/Bahia',hour:'2-digit',hourCycle:'h23'})
   const start=Number(h)===0?'12:00':'00:00'
   await admin.post('settings',{settings:{awayEnabled:true,start,end:start.slice(0,3)+'01',awayText:'ausente'}})
   for(const id of ['in2','in3'])await hooks.onMessage({...msg,id,media:null})
-  assert.deepEqual(sent,[(winner===a?'ana':'bia')+'\nsim','Atendimento automático\nausente'])
+  const name=winner===a?'ana':'bia'
+  assert.deepEqual(sent,['*Atendimento automático:*\nOlá! Sou '+name+' e vou dar continuidade ao seu atendimento.',
+    '*'+name+':*\nsim','*Atendimento automático:*\ntransferindo seu chamado para o setor responsável, aguarde um momento!',
+    '*Atendimento automático:*\nausente'])
+  await admin.post('claim',{chatId})
   const closedAt=(await admin.post('close',{chatId})).chats[0].closedAt
   assert.ok(Number.isSafeInteger(closedAt)&&closedAt>0)
   await server.shutdown()
   await boot('alterada')
   const restored=await admin.login('admin')
   assert.equal(restored.chats[0].records[0].title,'Novo')
-  assert.equal(restored.chats[0].messages[1].status,'read')
+  assert.equal(restored.chats[0].messages[2].status,'read')
   assert.ok(restored.audit.some(e=>e.action==='transfer'))
   assert.equal(await (await admin.get(file)).text(),'fake')
   assert.equal(restored.chats[0].closedAt,closedAt)

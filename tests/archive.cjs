@@ -36,3 +36,28 @@ test('âncora da conversa atual é restrita ao telefone e exige ID do WhatsApp',
   assert.equal(a.page(phone).messages.length,1)
   assert.equal(a.oldest(phone).external,'a')
 })
+
+test('busca e prévias isolam setores, notas, pesquisas e exclusões',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE chats(id,phone,name,sector);
+    CREATE TABLE messages(id,chatId,external,at,direction,text,deletedAt);
+    CREATE TABLE survey_inputs(external);
+    INSERT INTO chats VALUES(1,'5511999990000','João','notas');
+    INSERT INTO messages VALUES('m1',1,'ok',400,'out','Certidão',NULL),
+      ('m2',1,NULL,500,'note','segredo',NULL),('m3',1,'gone',600,'out','segredo',700);
+    INSERT INTO survey_inputs VALUES('rating')`)
+  const a=createArchive(db)
+  a.ingest([{...row('gone',600),direction:'out',text:'segredo'},
+    {...row('rating',800),text:'segredo'},row('a',100),row('b',200,other),
+    {phone:other,name:'José',contact:true}])
+  assert.equal(a.list('segredo').contacts.length,0)
+  assert.equal(a.page(phone,null,50,'segredo').messages.length,0)
+  assert.equal(a.page(phone,null,50,'certidao').messages[0].id,'m1')
+  assert.equal(a.page(phone).messages.length,1)
+  assert.equal(a.list('joao',0,50,'notas').contacts[0].preview,'Certidão')
+  assert.equal(a.list('',0,50,'protesto').contacts.length,0)
+  assert.equal(a.list('',0,50,'notas').contacts.length,1)
+  assert.equal(a.list('jose').contacts[0].phone,other)
+  assert.equal(a.list('',0,1).more,true)
+})

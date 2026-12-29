@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { createHash } = require('node:crypto')
+const { createHash, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto')
 const QR = require('qrcode')
 const logger = require('pino')({ level: 'silent' })
 
@@ -11,6 +11,7 @@ const formats = new Map([
   ['image/jpeg', ['jpg', b => b.readUIntBE(0,3) === 0xffd8ff && b.readUInt16BE(b.length-2) === 0xffd9]],
   ['image/png', ['png', b => b.subarray(0,8).toString('hex') === '89504e470d0a1a0a' && b.subarray(-12).includes('IEND')]],
   ['image/webp', ['webp', b => b.toString('latin1',0,4) === 'RIFF' && b.toString('latin1',8,12) === 'WEBP']],
+  ['video/mp4', ['mp4', b => b.toString('latin1',4,8) === 'ftyp' && /^(isom|iso[2-9]|mp4[12]|avc1|M4V )/.test(b.toString('latin1',8,12)) && b.includes('mdat')]],
   ['audio/ogg', ['ogg', b => b.toString('latin1',0,4) === 'OggS' && /OpusHead|vorbis/.test(b.toString('latin1',0,128))]],
   ['audio/mpeg', ['mp3', b => b.toString('latin1',0,3) === 'ID3' || (b.readUInt16BE() & 0xffe0) === 0xffe0]],
   ['audio/mp4', ['m4a', b => b.toString('latin1',4,8) === 'ftyp' && /^(M4A |isom|mp42)/.test(b.toString('latin1',8,12))]]
@@ -69,6 +70,46 @@ function timestamp(value) {
   return Number.isSafeInteger(at) && at > 0 && at <= Date.now() + 86400000 ? at : 0
 }
 
+async function archiveKey(dir) {
+  const file = path.join(dir,'archive-media.key')
+  try { await fs.writeFile(file,randomBytes(32),{flag:'wx',mode:0o600}) }
+  catch (err) { if (err.code !== 'EEXIST') throw err }
+  const key = await fs.readFile(file)
+  if (key.length !== 32) throw new Error('Chave de mídia inválida')
+  return key
+}
+
+function context(row) {
+  return Buffer.from(JSON.stringify([row.phone,row.external,row.direction,row.kind]))
+}
+
+function seal(key,row) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm',key,iv)
+  cipher.setAAD(context(row))
+  const data = cipher.update(require('node:v8').serialize(row.reference))
+  return Buffer.concat([iv,data,cipher.final(),cipher.getAuthTag()])
+}
+
+function unseal(key,row) {
+  const data = row.reference
+  const decipher = createDecipheriv('aes-256-gcm',key,data.subarray(0,12))
+  decipher.setAAD(context(row))
+  decipher.setAuthTag(data.subarray(-16))
+  return require('node:v8').deserialize(Buffer.concat([decipher.update(data.subarray(12,-16)),decipher.final()]))
+}
+
+function mediaReference(kind, item, jid) {
+  const mime = typeof item.mimetype === 'string' && item.mimetype.split(';')[0].trim().toLowerCase()
+  const size = Number(item.fileLength)
+  if (!formats.has(mime) || (kind !== 'document' && !mime.startsWith(kind+'/')) ||
+      !Number.isSafeInteger(size) || size < 1 || size > MAX || item.mediaKey?.length !== 32 ||
+      item.fileSha256?.length !== 32 || !(item.directPath || item.url)) return
+  return { jid, item:{ mimetype:mime, fileLength:size, fileName:item.fileName?.slice(0,255),
+    mediaKey:Buffer.from(item.mediaKey), fileSha256:Buffer.from(item.fileSha256),
+    directPath:item.directPath?.slice(0,4096), url:item.url?.slice(0,4096) } }
+}
+
 function historical(msg, phone) {
   const { key, message } = msg
   const at = timestamp(msg.messageTimestamp)
@@ -86,7 +127,9 @@ function historical(msg, phone) {
     text = ['[' + label + ' indisponível]', name, item.caption].filter(Boolean).join('\n')
   }
   if (typeof text === 'string' && text.trim()) {
-    return { phone, external:key.id, at, direction:key.fromMe ? 'out' : 'in', kind, text:text.slice(0,65536) }
+    return { phone, name:key.fromMe ? '' : msg.pushName,
+      reference:kind === 'text' ? undefined : mediaReference(kind,content[kind+'Message'],key.remoteJid),
+      external:key.id, at, direction:key.fromMe ? 'out' : 'in', kind, text:text.slice(0,65536) }
   }
 }
 
@@ -120,7 +163,7 @@ async function preview(sock, phone, signal, fetchPhoto) {
 
 function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPhoto = globalThis.fetch }, load = () => import('@whiskeysockets/baileys')) {
   if (!path.isAbsolute(dir) || path.resolve(dir) === path.parse(dir).root) throw new Error('Diretório de sessão inválido')
-  let socket, controller, retry, attempt = 0, wanted = false, generation = 0
+  let mediaKey, socket, controller, retry, attempt = 0, wanted = false, generation = 0
   let lifecycle = Promise.resolve(), inbox = Promise.resolve()
   let wa = { status: 'offline', qr: null, error: null }
   const typing = new Map(), seen = new Set(), receipts = new Map()
@@ -195,6 +238,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     retry = setTimeout(() => schedule(start), delay)
   }
   async function erase() {
+    mediaKey = null
     seen.clear(); receipts.clear()
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })
   }
@@ -206,6 +250,8 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       const lib = await load()
       await fs.mkdir(dir, { recursive: true, mode: 0o700 })
       const { state, saveCreds } = await lib.useMultiFileAuthState(dir)
+      if (!wanted || token !== generation) return
+      if (history) mediaKey = await archiveKey(dir)
       if (!wanted || token !== generation) return
       const sock = lib.default({ auth: state, logger, markOnlineOnConnect: false,
         syncFullHistory: history, shouldSyncHistoryMessage: () => history,
@@ -252,6 +298,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               if (!row) continue
               const id = phone+':'+row.direction+':'+row.external
               if (ids.has(id)) continue
+              if (row.reference) {
+                row.reference = seal(mediaKey,row)
+                row.download = data => active() ? downloadArchive(data) : null
+              }
               ids.add(id)
               batch.push(row)
             }
@@ -263,7 +313,28 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
           }
         }).catch(() => { if (active()) warn() })
       }
-      if (history) sock.ev.on('messaging-history.set', ({ messages }) => enqueue(messages))
+      if (history) {
+        function names(contacts) {
+          if (!active() || !Array.isArray(contacts)) return
+          imports = imports.then(async () => {
+            const batch = []
+            for (const c of contacts) {
+              if (!active()) return
+              const name = c.name || c.notify || c.verifiedName
+              if (!name) continue
+              const phone = await identify(sock,c.id,c.phoneNumber).catch(() => null)
+              if (phone && phone !== pn(sock.user?.id)) batch.push({phone,name,contact:true})
+              if (active() && batch.length === 250) await onHistory(batch.splice(0))
+            }
+            if (active() && batch.length) await onHistory(batch)
+          }).catch(() => { if (active()) warn() })
+        }
+        sock.ev.on('messaging-history.set', ({ messages, contacts, chats }) => {
+          names(chats); names(contacts); enqueue(messages)
+        })
+        sock.ev.on('contacts.upsert',names)
+        sock.ev.on('contacts.update',names)
+      }
       sock.ev.on('messages.upsert', ({ type, messages }) => {
         if (type === 'append') return enqueue(messages)
         if (!active() || type !== 'notify') return
@@ -328,6 +399,38 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     }
   }
 
+  async function change(phone, external, text) {
+    const sock = socket
+    if (!sock || wa.status !== 'online') throw new Error('WhatsApp desconectado')
+    if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) ||
+        typeof external !== 'string' || !external.trim() || external.length > 512 ||
+        (text !== null && (typeof text !== 'string' || !text.trim()))) throw new Error('Mensagem inválida')
+    const remoteJid = phone+'@s.whatsapp.net'
+    const key = { remoteJid, id:external, fromMe:true }
+    const payload = text === null ? { delete:key } : { text, edit:key, linkPreview:null }
+    const sent = await limited(sock.sendMessage(remoteJid,payload),30000)
+    if (!sent?.key?.id || sock !== socket) throw new Error('Envio incerto')
+  }
+
+  async function downloadArchive(row, retry = false) {
+    const {phone,external,direction,kind} = row
+    const sock = socket
+    if (!sock || wa.status !== 'online') return null
+    const signal = controller.signal
+    const { item, jid } = unseal(mediaKey,row)
+    if (await identify(sock,jid,phone+'@s.whatsapp.net') !== phone || signal.aborted) return null
+    try { return await attachment(await load(),kind,item,signal) }
+    catch (err) {
+      if (!retry || signal.aborted || !sock.updateMediaMessage) return null
+      const key = { remoteJid:jid, id:external, fromMe:direction==='out' }
+      const message = { [kind+'Message']:{...item} }
+      const updated = await limited(sock.updateMediaMessage({ key,message }),15000)
+      const fresh = (updated?.message || message)[kind+'Message']
+      if (signal.aborted || !fresh) return null
+      return attachment(await load(),kind,{...item,url:fresh.url,directPath:fresh.directPath},signal)
+    }
+  }
+
   function stop(logout) {
     wanted = false
     generation++
@@ -346,7 +449,12 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     })
   }
   return {
-    profilePhoto, requestHistory,
+    profilePhoto, requestHistory, downloadArchive,
+    async editMessage(phone,external,text) {
+      if (typeof text !== 'string') throw new Error('Texto inválido')
+      return change(phone,external,text)
+    },
+    deleteMessage: (phone,external) => change(phone,external,null),
     connect() {
       if (wanted) return lifecycle
       wanted = true

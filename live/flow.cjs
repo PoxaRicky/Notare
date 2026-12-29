@@ -85,7 +85,8 @@ function createFlow({db,get,all,run}){
   }
   function claim(c,s,name){
     run('UPDATE cycles SET menu=NULL WHERE chatId=? AND closedAt IS NULL',c.id)
-    if(s.flowEnabled)return s.claimText.replaceAll('{nome}',()=>name)
+    const text=s.claimText.replaceAll('{nome}',()=>name)
+    return /continuidade|continuar|prosseguir/i.test(text)?text:text+' Vou dar continuidade ao seu atendimento.'
   }
   function close(c,uid,ask){
     const now=Date.now()
@@ -109,11 +110,15 @@ function createFlow({db,get,all,run}){
     clocks.clear()
     for(const [uid,until] of active)clocks.set(uid,{start:now,until})
   }
-  const ranking=()=>all(`SELECT u.id userId,u.name,coalesce(p.loggedMs,0) loggedMs,
+  const userCols=new Set(all('PRAGMA table_info(users)').map(c=>c.name))
+  const jobExpr=userCols.has('jobTitle')?"coalesce(u.jobTitle,'')":`''`
+  const roleExpr=userCols.has('role')?"coalesce(u.role,'')":`''`
+  const activeExpr=userCols.has('active')?'coalesce(u.active,1)':'1'
+  const ranking=()=>all(`SELECT u.id userId,u.name,${jobExpr} jobTitle,${roleExpr} role,${activeExpr} active,coalesce(p.loggedMs,0) loggedMs,
     count(c.id) finished,count(c.rating) ratingCount,avg(c.rating) ratingAvg
     FROM users u LEFT JOIN presence p ON p.userId=u.id
     LEFT JOIN cycles c ON c.ownerId=u.id AND c.closedAt IS NOT NULL
-    GROUP BY u.id ORDER BY finished DESC,ratingAvg DESC,u.name`)
+    GROUP BY u.id ORDER BY finished DESC,ratingAvg DESC,u.name`).map(r=>({...r,active:!!r.active}))
   return {begin,describe,survey,incoming,claim,close,sync,ranking}
 }
 module.exports={createFlow,defaults,validate}

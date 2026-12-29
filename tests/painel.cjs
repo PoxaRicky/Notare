@@ -96,7 +96,8 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   await press('mode')
   await run("fill('#compose textarea','Interna');click('#compose .primary')")
   await wait("visible('.bubble.note')")
-  assert.deepEqual(sent,[{phone,text:'Administrador\nOlá'}])
+  assert.deepEqual(sent,[{phone,text:'*Atendimento automático:*\nOlá! Sou Administrador e vou dar continuidade ao seu atendimento.'},
+    {phone,text:'*Administrador:*\nOlá'}])
   await press('edit')
   await run("fill('[name=tags]','Teste, Azul');click('dialog .primary')")
   await wait("el('header').textContent.includes('#Azul')")
@@ -108,6 +109,7 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   await press('transfer')
   await run("click('dialog .primary')")
   await wait("visible('[data-do=claim]')")
+  await press('claim')
   await press('close')
   await press('reopen')
   await press('claim')

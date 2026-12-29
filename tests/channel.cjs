@@ -31,7 +31,7 @@ async function setup(t, options = {}) {
       sockets.push(sock)
       return sock
     },
-    async *downloadContentFromMessage(item) { downloads.push(item); yield item.bytes }
+    async *downloadContentFromMessage(item) { downloads.push(item); yield options.bytes ? options.bytes(item) : item.bytes }
   }
   const channel = createChannel({ dir, ...options, onMessage: m => messages.push(m),
     onStatus: s => states.push(s), onReceipt: r => receipts.push(r) }, async () => lib)
@@ -186,4 +186,79 @@ test('preview valida origem, tamanho e assinatura, limita concorrência e limpa 
   await channel.connect()
   sockets[1].ev.emit('connection.update',{connection:'open'})
   assert.equal(await photo(0),null)
+})
+
+test('edição e revogação conferem o destino e propagam falhas',async t=>{
+  const {channel,sockets,ev}=await setup(t)
+  await assert.rejects(channel.deleteMessage(phone,'a'))
+  ev.emit('connection.update',{connection:'open'})
+  const sent=[]
+  sockets[0].sendMessage=async(to,body)=>{sent.push([to,body]);return {key:{id:'ok'}}}
+  await channel.editMessage(phone,'a','novo')
+  await channel.deleteMessage(phone,'a')
+  const key={remoteJid:jid,id:'a',fromMe:true}
+  assert.deepEqual(sent,[[jid,{text:'novo',edit:key,linkPreview:null}],[jid,{delete:key}]])
+  sockets[0].sendMessage=async()=>{throw Error('mock')}
+  await assert.rejects(channel.editMessage(phone,'a','novo'),/mock/)
+  await assert.rejects(channel.deleteMessage(phone,'a'),/mock/)
+})
+
+test('nova sincronização recupera referência privada, renova e persiste sem duplicar',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:')
+  t.after(()=>db.close())
+  const archive=require('../live/archive.cjs').createArchive(db)
+  const pdf=Buffer.from('%PDF-1.7\n%%EOF')
+  const {channel,ev,sockets,downloads}=await setup(t,{onHistory:archive.ingest,bytes(item){
+    if(item.directPath==='/old') throw Error('expired')
+    return pdf
+  }})
+  ev.emit('connection.update',{connection:'open'})
+  const doc={mimetype:'application/pdf',fileName:'foto.pdf',fileLength:pdf.length}
+  const emit=()=>ev.emit('messaging-history.set',{messages:[msg('doc',jid,{documentMessage:doc})],
+    contacts:[{id:jid,name:'Ana'}]})
+  emit(); await tick()
+  const read=()=>archive.page(phone).messages[0]
+  const id=read().id
+  assert.equal(read().recoverable,false)
+  Object.assign(doc,{mediaKey:Buffer.alloc(32),directPath:'/old',
+    fileSha256:require('node:crypto').createHash('sha256').update(pdf).digest()})
+  emit(); await tick()
+  assert.equal(read().recoverable,true)
+  assert.equal(Buffer.from(db.prepare('SELECT ref FROM wa_files').get().ref).includes('/old'),false)
+  assert.equal(archive.list('').contacts[0].name,'Ana')
+  assert.equal(JSON.stringify(read()).includes('mediaKey'),false)
+  assert.equal(await archive.recover('5511999990001',id,channel),false)
+  sockets[0].updateMediaMessage=async m=>{m.message.documentMessage.directPath='/new';return m}
+  assert.deepEqual(await Promise.all([1,2].map(()=>archive.recover(phone,id,channel))),[true,true])
+  assert.equal(read().media.url,'/api/archive-media/'+id)
+  assert.deepEqual(archive.media(id).data,pdf)
+  assert.equal(read().recoverable,false)
+  emit(); await tick()
+  assert.equal(downloads.length,3)
+  assert.equal(archive.page(phone).messages.length,1)
+})
+
+test('mídia histórica valida assinatura, hash e limite antes de persistir',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:')
+  t.after(()=>db.close())
+  const archive=require('../live/archive.cjs').createArchive(db)
+  const samples=[
+    ['audio','audio/ogg',Buffer.from('OggS----OpusHead')],
+    ['video','video/mp4',Buffer.from('0000ftypisom0000mdat')],
+    ['image','image/jpeg',Buffer.from('ffd8ff001122ffd9','hex')],
+    ['image','image/jpeg',Buffer.from('arquivo inválido')],
+    ['image','image/jpeg',Buffer.from('ffd8ff001122ffd9','hex')],
+    ['video','video/mp4',Buffer.from('0000ftypisom0000mdat')]
+  ]
+  const {ev,downloads}=await setup(t,{onHistory:archive.ingest,bytes:item=>samples[+item.directPath.slice(1)][2]})
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('messaging-history.set',{messages:samples.map(([kind,mimetype,bytes],i)=>
+    msg(String(i),jid,{[kind+'Message']:{mimetype,mediaKey:Buffer.alloc(32),directPath:'/'+i,
+      fileLength:i===5?10485761:bytes.length,
+      fileSha256:i===4?Buffer.alloc(32):require('node:crypto').createHash('sha256').update(bytes).digest()}}))})
+  await tick()
+  const rows=archive.page(phone).messages
+  assert.deepEqual(rows.filter(r=>r.media).map(r=>r.external).sort(),['0','1','2'])
+  assert.equal(downloads.length,5)
+  assert.equal(rows.find(r=>r.external==='5').recoverable,false)
 })

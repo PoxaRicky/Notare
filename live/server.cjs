@@ -54,7 +54,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     const salt=uuid()
     try {
       check(adminPassword,400,'Defina NOTARE_ADMIN_PASSWORD para o primeiro acesso')
-      run("INSERT INTO users VALUES(?, 'Administrador','admin','admin',1,?,?)",uuid(),salt,scryptSync(password(adminPassword),salt,64,options))
+      run("INSERT INTO users(id,name,login,role,active,salt,hash) VALUES(?, 'Administrador','admin','admin',1,?,?)",uuid(),salt,scryptSync(password(adminPassword),salt,64,options))
     } catch(e){ db.close(); throw e }
   }
   if(!all('PRAGMA table_info(messages)').some(col=>col.name==='authorName'))
@@ -64,6 +64,15 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     CASE WHEN direction='in' THEN (SELECT name FROM chats WHERE chats.id=messages.chatId)
          WHEN userId IS NULL THEN 'Atendimento automático' ELSE 'Equipe' END)
     WHERE authorName IS NULL`)
+  for(const [table,fields] of Object.entries({
+    users:["jobTitle TEXT DEFAULT ''"],
+    messages:["authorJobTitle TEXT DEFAULT ''",'editedAt INTEGER','deletedAt INTEGER'],
+    chats:['pendingOwnerId TEXT','transferPending INTEGER DEFAULT 0']
+  })){
+    const cols=all('PRAGMA table_info('+table+')')
+    for(const field of fields)if(!cols.some(col=>col.name===field.split(' ')[0]))
+      db.exec('ALTER TABLE '+table+' ADD COLUMN '+field)
+  }
   const sessions=new Map(), streams=new Map(), pending=new Set(), attempts=new Map()
   let wa={status:'offline',qr:null,error:null,typing:[]}, stopped=false
   const {createFlow,defaults,validate}=require('./flow.cjs')
@@ -72,7 +81,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const sync=()=>flow.sync(streams,sessions)
   const settings=()=>({...defaults,...(JSON.parse(get('SELECT value FROM config WHERE id=1')?.value||'null') ||
     {awayEnabled:false,awayText:'',start:'08:00',end:'17:00'})})
-  const users=()=>all('SELECT id,name,login,role,active FROM users').map(u=>({...u,active:!!u.active}))
+  const users=()=>all('SELECT id,name,jobTitle,login,role,active FROM users').map(u=>({...u,active:!!u.active}))
   const session=id=>{
     const s=sessions.get(id)
     if(s?.until>Date.now()) return users().find(u=>u.active && u.id===s.id)
@@ -102,7 +111,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const touch=id=>run('UPDATE chats SET updatedAt=? WHERE id=?',Date.now(),id)
   function open(phone,name,sector,owner){
     const now=Date.now(), id=uuid()
-    run("INSERT INTO chats VALUES(?,?,?,?,?,'open',?,?,'[]','','',0,NULL)",id,phone,name||phone,sector,owner,now,now)
+    run("INSERT INTO chats VALUES(?,?,?,?,?,'open',?,?,'[]','','',0,NULL,NULL,0)",id,phone,name||phone,sector,owner,now,now)
     const c=chat(id)
     flow.begin(c)
     return c
@@ -114,22 +123,31 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     q=normalize(q.trim())
     const rows=all('SELECT * FROM chats ORDER BY updatedAt DESC').filter(c=>visible(me,c))
     const chats=rows.map(({awayAt,...c})=>{
+      c.transferPending=!!c.transferPending
       flow.describe(c)
       c.tags=JSON.parse(c.tags)
-      c.messages=all('SELECT id,at,direction,text,userId,authorName,status,media FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
-        .map(m=>({...m,media:JSON.parse(m.media)}))
+      c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,status,media,external,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
+        .map(m=>{
+          const own=modifiable(me,m)
+          return {...m,media:JSON.parse(m.media),canEdit:own,canDelete:own}
+        })
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
       return c
     }).filter(c=>!q||[c.name,c.service,c.legacyProtocol,...c.protocols.map(p=>p.protocol),c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
       .some(v=>normalize(v).includes(q)) || (/^[+()\d. /-]+$/.test(q)&&/\d/.test(q)&&[c.phone,c.cpf].some(v=>v.replace(/\D/g,'').includes(q.replace(/\D/g,'')))))
-    if(admin)sync()
-    return {me,...(admin?{ranking:flow.ranking()}:{}),users:users().map(u=>admin||u.id===me.id?u:{...u,login:''}),chats,
+    sync()
+    return {me,ranking:flow.ranking(),users:users().map(u=>admin||u.id===me.id?u:{...u,login:''}),chats,
       shortcuts:all('SELECT * FROM shortcuts').filter(c=>visible(me,c)),settings:settings(),
       wa:{...wa,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
       audit:admin?all('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500'):[]}
   }
   const channel=createChannel({dir:path.join(home,'session'),onMessage,
-    onHistory:batch=>{if(!stopped)return archive.ingest(batch)},
+    onHistory:batch=>{
+      if(stopped)return
+      return archive.ingest(batch.filter(m=>m?.direction==='out'
+        ?!get("SELECT 1 FROM messages WHERE direction='out' AND external=? AND (deletedAt IS NOT NULL OR editedAt IS NOT NULL)",m.external??m.id??null)
+        :!get('SELECT 1 FROM survey_inputs WHERE external=?',m?.external??m?.id??null)))
+    },
     onStatus(update){
       if(stopped)return
       const {status=wa.status,qr=null,error=null,typing=wa.typing}=update
@@ -140,18 +158,55 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(stopped)return
       if(run("UPDATE messages SET status=? WHERE direction='out' AND external=?",status,id).changes) broadcast()
     }})
+  const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,visible,audit,broadcast})
+  const modifying=new Set()
+  const modifiable=(u,m)=>m.direction==='out'&&m.userId===u.id&&!!m.external&&
+    !m.deletedAt&&!m.media&&!['pending','failed'].includes(m.status)
+  const identity=(name,title)=>[name,title].filter(Boolean).join(' - ').replace(/[\r\n]+/g,' ')
+  function signed(author,title,body){
+    const signature='*'+identity(author,title)+':*\n'
+    let text=body.replaceAll('\r\n','\n')
+    for(const prefix of [signature,author+'\n'])
+      while(text.startsWith(prefix))text=text.slice(prefix.length).trimStart()
+    return {text,wire:signature+text}
+  }
+  async function modify(u,b){
+    const c=chat(b.chatId)
+    check(c,404);permit(visible(u,c))
+    const m=get('SELECT * FROM messages WHERE id=? AND chatId=?',str(b.messageId),c.id)
+    check(m,404);permit(modifiable(u,m))
+    conflict(!modifying.has(m.id))
+    const edit=b.action==='editMessage'
+    const change=edit?signed(m.authorName,m.authorJobTitle,str(b.text,8192)):null
+    const event=b.action+' '+m.id
+    modifying.add(m.id)
+    try{
+      try{
+        if(wa.status!=='online')throw new Error()
+        if(edit)await channel.editMessage(c.phone,m.external,change.wire)
+        else await channel.deleteMessage(c.phone,m.external)
+      }catch{
+        audit(u.id,event+' failed',c.id)
+        check(false,502,'Falha ao solicitar alteração no WhatsApp')
+      }
+      transaction(()=>{
+        if(edit)run('UPDATE messages SET text=?,editedAt=? WHERE id=?',change.text,Date.now(),m.id)
+        else run("UPDATE messages SET text='',media=NULL,deletedAt=? WHERE id=?",Date.now(),m.id)
+        run("DELETE FROM wa_archive WHERE phone=? AND direction='out' AND external=?",c.phone,m.external)
+        audit(u.id,event+' requested',c.id)
+      })
+    }finally{modifying.delete(m.id)}
+  }
   async function deliver(c,text,uid,action){
     const id=uuid()
-    const author=uid?get('SELECT name FROM users WHERE id=?',uid).name:'Atendimento automático'
-    const signature=author.replace(/[\r\n]+/g,' ')+'\n'
-    text=text.replaceAll('\r\n','\n')
-    while(text.startsWith(signature))text=text.slice(signature.length).trimStart()
+    const {name:author,jobTitle}=uid?get('SELECT name,jobTitle FROM users WHERE id=?',uid):{name:'Atendimento automático',jobTitle:''}
+    const message=signed(author,jobTitle,text)
     transaction(()=>{
-      run("INSERT INTO messages VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?)",id,c.id,Date.now(),text,uid,author)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle) VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle)
       touch(c.id); audit(uid,action,c.id)
     })
     let external
-    try { external=await channel.send(c.phone,signature+text) } catch {}
+    try { external=await channel.send(c.phone,message.wire) } catch {}
     if(stopped)return
     transaction(()=>{
       run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
@@ -192,7 +247,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         run('INSERT INTO media VALUES(?,?,?)',media.id,c.id,a.data)
       } else if(a) text+=' [Anexo recusado]'
       const now=Date.now(),at=Number.isSafeInteger(m.at)?m.at:now
-      run("INSERT INTO messages VALUES(?,?,?,'in',?,NULL,'received',?,?,?)",uuid(),c.id,at,text,JSON.stringify(media),external,c.name)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'in',?,NULL,'received',?,?,?)",uuid(),c.id,at,text,JSON.stringify(media),external,c.name)
       touch(c.id)
       const s=settings()
       if(Math.abs(now-at)>300000||wa.status!=='online')return
@@ -242,6 +297,16 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       try{await channel[a]()}catch{check(false,502,'Falha no canal')}
       broadcast();return sid
     }
+    if(a==='recoverMedia'||(a==='history'&&'phone' in b)){
+      await archiveApi.action(u,b)
+      return sid
+    }
+    if(a==='editMessage'||a==='deleteMessage'){
+      const task=modify(u,{...b,action:a})
+      pending.add(task)
+      try{await task}finally{pending.delete(task)}
+      return sid
+    }
     if(a==='history'){
       const c=chat(b.chatId)
       check(c,404);permit(visible(u,c))
@@ -271,13 +336,17 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const id=b.id?str(b.id):uuid(),name=str(b.name),login=str(b.login,64).toLowerCase()
         const old=get('SELECT * FROM users WHERE id=?',id)
         check((!b.id||old)&&['admin',...sectors].includes(b.role)&&typeof b.active==='boolean')
+        const jobTitle=str(b.jobTitle??old?.jobTitle??'',120,true)
+        check(!/[\r\n*]/.test(name+jobTitle))
         conflict(!get('SELECT 1 FROM users WHERE login=? AND id<>?',login,id),'Login em uso')
         conflict(id!==u.id||(b.active&&b.role==='admin'),'Preserve seu acesso administrativo')
-        run(`INSERT INTO users VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name,login=excluded.login,role=excluded.role,active=excluded.active,salt=excluded.salt,hash=excluded.hash`,
-          id,name,login,b.role,+b.active,salt||old.salt,digest||old.hash)
-        if(!b.active||old?.role!==b.role)
+        run(`INSERT INTO users(id,name,login,role,active,salt,hash,jobTitle) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+          name=excluded.name,jobTitle=excluded.jobTitle,login=excluded.login,role=excluded.role,active=excluded.active,salt=excluded.salt,hash=excluded.hash`,
+          id,name,login,b.role,+b.active,salt||old.salt,digest||old.hash,jobTitle)
+        if(!b.active||old?.role!==b.role){
+          run('UPDATE chats SET pendingOwnerId=NULL WHERE pendingOwnerId=?',id)
           run("UPDATE chats SET ownerId=NULL,updatedAt=? WHERE ownerId=? AND status='open'",Date.now(),id)
+        }
         for(const [key,s] of sessions)if(s.id===id&&key!==sid)sessions.delete(key)
       } else if(a==='settings'){
         permit(admin)
@@ -309,8 +378,9 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const c=chat(b.chatId)
         check(c,404,'Conversa não encontrada');permit(visible(u,c));cid=c.id
         if(a==='claim'){
-          conflict(run("UPDATE chats SET ownerId=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,cid).changes)
-          const greeting=flow.claim(c,settings(),u.name)
+          permit(!c.pendingOwnerId||c.pendingOwnerId===u.id)
+          conflict(run("UPDATE chats SET pendingOwnerId=NULL,transferPending=0,ownerId=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,cid).changes)
+          const greeting=flow.claim(c,settings(),identity(u.name,u.jobTitle))
           if(greeting&&wa.status==='online')reply=()=>automatic(c,greeting,'greeting')
         } else if(a==='reopen'){
           conflict(c.status==='closed')
@@ -322,12 +392,13 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
             check(sectors.includes(b.sector))
             const owner=b.ownerId?str(b.ownerId):null
             if(owner)check(users().some(t=>t.id===owner&&t.active&&visible(t,b)))
-            run('UPDATE chats SET sector=?,ownerId=? WHERE id=?',b.sector,owner,cid)
-            run("INSERT INTO messages VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),'Transferência para '+b.sector+' · '+(users().find(t=>t.id===owner)?.name||'fila'),u.id,u.name)
+            run('UPDATE chats SET sector=?,ownerId=NULL,pendingOwnerId=?,transferPending=1 WHERE id=?',b.sector,owner,cid)
+            reply=()=>automatic(c,'transferindo seu chamado para o setor responsável, aguarde um momento!','transferNotice')
+            run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),'Transferência para '+b.sector+' · '+(users().find(t=>t.id===owner)?.name||'fila'),u.id,u.name)
           } else if(a==='close'){
             const prompt=flow.close(c,u.id,settings().flowEnabled&&wa.status==='online')
             if(prompt)reply=()=>automatic(c,prompt,'survey')
-          } else if(a==='note')run("INSERT INTO messages VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),str(b.text,8192),u.id,u.name)
+          } else if(a==='note')run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),str(b.text,8192),u.id,u.name)
           else if(a==='edit'){
             check(Array.isArray(b.tags)&&b.tags.length<=50)
             run('UPDATE chats SET name=?,cpf=?,tags=? WHERE id=?',str(b.name),str(b.cpf,32,true),JSON.stringify(b.tags.map(t=>str(t,60))),cid)
@@ -353,7 +424,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     const c=chat(id)
     check(c,404,'Conversa não encontrada')
     permit(visible(u,c)&&(u.role==='admin'||c.ownerId===u.id))
-    conflict(c.status==='open')
+    conflict(c.status==='open'&&!c.transferPending,'Atendimento encerrado ou aguardando aceite')
     return c
   }
   const server=tls?require('node:https').createServer(tls):http.createServer()
@@ -389,6 +460,10 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const u=session(sid)
         check(u,401,'Entre novamente')
         if(p==='/api/state')return json(200,state(u,str(searchParams.get('q')||'',256,true)))
+        if(p==='/api/whatsapp'||p.startsWith('/api/archive-media/')||(p==='/api/history'&&searchParams.has('phone'))){
+          await archiveApi.get(u,p,searchParams,res,json)
+          return
+        }
         if(p==='/api/history'||p==='/api/photo'){
           const c=chat(searchParams.get('chatId'))
           check(c,404);permit(visible(u,c))

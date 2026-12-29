@@ -16,7 +16,7 @@ Para proxy reverso local configure NOTARE_ORIGIN com a origem pública HTTPS exa
 ## Ações e permissões
 
 - login(login,password) aceita login sem distinção entre maiúsculas e minúsculas. logout() invalida a sessão.
-- Somente admin pode executar user(id opcional,name,login,password,role,active), connect(), disconnect() e settings(settings). A senha é obrigatória na criação e opcional na edição. Os papéis são admin, triagem, notas e protesto. Alterar usuário revoga as outras sessões dele. Desativação ou mudança de papel devolve seus atendimentos abertos à fila. O administrador não pode desativar ou rebaixar a própria conta.
+- Somente admin pode executar user(id opcional,name,jobTitle,login,password,role,active), connect(), disconnect() e settings(settings). A senha é obrigatória na criação e opcional na edição. Os papéis são admin, triagem, notas e protesto. Alterar usuário revoga as outras sessões dele. Desativação ou mudança de papel devolve seus atendimentos abertos à fila. O administrador não pode desativar ou rebaixar a própria conta.
 - Admin vê todos os setores, o QR e as últimas 500 entradas de auditoria. A trilha completa fica no banco. Demais usuários veem conversas, documentos e atalhos do próprio setor e o diretório da equipe sem os logins alheios.
 - start(phone,name) abre contato único com telefone internacional de 7 a 15 dígitos, atribuído ao autor no setor dele (triagem para admin). Não envia texto. Entradas de novos contatos vão à fila de triagem. O histórico é único por telefone.
 - claim(chatId) exige conversa aberta e livre no setor visível. A atualização condicional sob transação imediata permite um único vencedor. reopen(chatId) devolve uma conversa encerrada à fila do último setor. Uma nova mensagem recebida também reabre, exceto resposta à avaliação. Ambas limpam closedAt.
@@ -31,7 +31,7 @@ A resposta de estado carrega o histórico visível inteiro sem bytes dos anexos.
 A ação settings aceita atualizações parciais. Os campos omitidos mantêm o valor anterior. O administrador pode configurar os seguintes campos além do aviso de ausência.
 
 - flowEnabled é booleano, inicialmente false. A ativação não dispara mensagens para conversas já abertas.
-- welcomeText e claimText recebem até 2048 caracteres cada. claimText deve incluir {nome}, substituído pelo nome público de quem assumir.
+- welcomeText e claimText recebem até 2048 caracteres cada. claimText deve incluir {nome}, substituído pelo nome público e a função cadastrada de quem assumir.
 - services é uma lista ordenada de 1 a 30 objetos {label,sector}. Cada nome de até 100 caracteres precisa ser único sem distinguir caixa e acentos. Os setores são notas, protesto ou triagem. Números e comandos de saída humana são reservados.
 
 Com o fluxo ativo, o primeiro contato recebido em cada novo ciclo, online e com até cinco minutos de diferença do relógio local, recebe o menu e o protocolo de atendimento. O aviso de ausência, quando devido, acompanha o menu. A escolha usa o número ou o nome do menu apresentado. O zero encaminha à equipe. Resposta desconhecida ou mídia nessa etapa também segue para triagem humana. A conversa guarda service ou uma string vazia. Ao assumir, o atendente interrompe o menu e o canal online envia a saudação. Desativar descarta menus pendentes.
@@ -40,9 +40,9 @@ Cada abertura ou reabertura gera um identificador local único em chat.protocol.
 
 No fechamento com fluxo ativo e canal online, o cliente recebe o protocolo e pode responder com um número de 1 a 5. Enquanto a conversa permanecer encerrada com essa solicitação, respostas de um ou dois dígitos são tratadas separadamente. Apenas a primeira válida conta. Uma mensagem de texto inicia novo ciclo. A nota fica associada ao responsável no fechamento ou, na ausência dele, a quem encerrou. O estado e as páginas de histórico omitem as respostas identificadas pelo ID do canal.
 
-As mensagens locais guardam authorName no momento do registro. Para mensagens anteriores à migração, usa-se o nome disponível na migração. O canal recebe o nome em linha própria antes do texto. O painel recebe o texto sem esse prefixo. Mensagens automáticas têm authorName igual a Atendimento automático e userId nulo. Somente saídas com userId indicam resposta humana para o SLA. Notas internas nunca são enviadas.
+As mensagens locais guardam authorName no momento do registro. Para mensagens anteriores à migração, usa-se o nome disponível na migração. O canal recebe a identificação em negrito na primeira linha, por exemplo `*Henrique Campos - Escrevente autorizado:*`, seguida de quebra de linha e texto. A função jobTitle é independente de role e login. Contas antigas sem função usam somente o nome. O campo authorJobTitle preserva a função da saída humana. O painel recebe o texto sem esse prefixo. Mensagens automáticas têm authorName igual a Atendimento automático e userId nulo. Somente saídas com userId indicam resposta humana para o SLA. Notas internas nunca são enviadas.
 
-Apenas admin recebe ranking com {userId,name,loggedMs,finished,ratingCount,ratingAvg}. A média fica nula sem avaliação. Os totais acumulam ciclos encerrados mesmo com o fluxo desligado. loggedMs mede presença com SSE ativo por usuário, compartilhada entre abas e sessões. Logout, expiração e fechamento da última conexão interrompem a contagem. O servidor registra intervalos a cada ping de 25 segundos e nas mudanças de presença. Uma interrupção abrupta pode perder o último intervalo. O tempo offline entre reinícios não é contabilizado.
+Todos os usuários autenticados recebem ranking com {userId,name,jobTitle,role,active,loggedMs,finished,ratingCount,ratingAvg}. A média fica nula sem avaliação. Os totais acumulam ciclos encerrados mesmo com o fluxo desligado. loggedMs mede presença com SSE ativo por usuário, compartilhada entre abas e sessões. Logout, expiração e fechamento da última conexão interrompem a contagem. O servidor registra intervalos a cada ping de 25 segundos e nas mudanças de presença. Uma interrupção abrupta pode perder o último intervalo. O tempo offline entre reinícios não é contabilizado.
 
 ## Histórico e foto
 
@@ -51,3 +51,11 @@ GET /api/history?chatId=... aceita before opcional com o cursor opaco nextBefore
 GET /api/photo?chatId=... retorna imagem ou 204, com Cache-Control private, no-store. A sessão e o setor são verificados novamente após a busca. Foto e histórico exigem a mesma visibilidade da conversa que os anexos.
 
 Execute node --test tests/flow.cjs tests/live-api.cjs para validar o backend com canal simulado e dados temporários.
+
+## Aceite, edição e exclusão
+
+Mesmo com flowEnabled desligado, claim envia uma saudação de continuidade no canal online. Transferir envia um aviso automático e define transferPending como true, ownerId como null e pendingOwnerId como o ID indicado ou null para a fila. Somente o destinatário indicado pode aceitar uma transferência nominal por claim. O aceite libera as ações de atendimento e limpa a pendência. A desativação ou mudança de papel do destinatário devolve a pendência à fila.
+
+Cada mensagem inclui external, editedAt, deletedAt, canEdit e canDelete. As ações editMessage(chatId,messageId,text) e deleteMessage(chatId,messageId) exigem visibilidade no setor e autoria da própria saída humana enviada com ID externo. A edição usa a assinatura da época do envio. O canal decide se a operação é suportada. Em falha de envio, a API retorna 502 e mantém o conteúdo anterior. A auditoria registra horário, autor, operação, IDs e resultado sem o texto. O sucesso indica solicitação enviada, sem confirmação de alteração no aparelho do destinatário. Ao solicitar exclusão com sucesso, o servidor limpa o conteúdo local e exclui a cópia sincronizada correspondente. O registro local conserva os identificadores e deletedAt.
+
+GET /api/whatsapp?q=&offset=0 retorna contacts e more. GET /api/history aceita também phone, before e q. As ações history com phone e recoverMedia com phone e messageId operam no arquivo sincronizado. GET /api/archive-media/:id exige autenticação. Admin pode consultar contatos diretos sincronizados. Demais usuários precisam de conversa local no setor autorizado.

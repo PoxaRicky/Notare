@@ -9,12 +9,14 @@ const {createFlow}=require('../live/flow.cjs')
 
 test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   const home=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'notare-flow-'))
-  const password='Teste12345',phone='5511999999999',sent=[]
+  const password='Teste12345',phone='5511999999999',sent=[],changes=[]
   let server,hooks,url,history,photo=()=>({mime:'image/jpeg',data:Buffer.from('foto')})
   async function boot(){
     server=createServer({home,origin:'',adminPassword:password,createChannel(h){
       hooks=h
       return {close(){},send(p,text){sent.push(text);return 'out'+sent.length},
+        editMessage(...args){changes.push(args)},
+        deleteMessage(...args){if(!changes.length)throw Error();changes.push(args)},
         requestHistory(p,anchor){history=anchor},profilePhoto(){return photo()}}
     }})
     await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -37,10 +39,10 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   }
   const admin=client(),ana=client()
   assert.equal((await admin.login('admin')).settings.flowEnabled,false)
-  const user={login:'ana',name:'Ana Silva',role:'notas',password,active:true}
+  const user={login:'ana',name:'Ana Silva',jobTitle:'Escrevente autorizado',role:'notas',password,active:true}
   await admin.post('user',user)
   const account=await ana.login('ana'),id=account.me.id
-  assert.ok(!('ranking' in account))
+  assert.ok(Array.isArray(account.ranking) && account.ranking.some(r=>r.userId===id && r.jobTitle==='Escrevente autorizado'))
   await ana.post('settings',{settings:{}},403)
   await admin.post('settings',{settings:{services:[{label:'A',sector:'erro'}]}},400)
   const services=[{label:'Certidões',sector:'notas'},{label:'Protesto',sector:'protesto'}]
@@ -55,7 +57,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   const current=async()=> (await admin.state()).chats.find(c=>c.phone===phone)
   const c=await current(),ref={chatId:c.id}
   assert.equal(sent.length,1)
-  assert.match(sent[0],/^Atendimento automático\nAusente[\s\S]*1\. Certidões[\s\S]*0\./)
+  assert.match(sent[0],/^\*Atendimento automático:\*\nAusente[\s\S]*1\. Certidões[\s\S]*0\./)
   assert.ok(sent[0].includes(c.protocol))
   await incoming('2','certidoes')
   await incoming('3','2')
@@ -63,12 +65,12 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.equal((await current()).service,'Certidões')
   const events=await ana.get('events'),second=await ana.get('events')
   await ana.post('claim',ref)
-  assert.match(sent.at(-1),/^Atendimento automático\n.*Ana Silva/)
+  assert.match(sent.at(-1),/^\*Atendimento automático:\*\n.*Ana Silva/)
   await ana.post('claim',ref,409)
   await ana.post('edit',{...ref,name:'Contato',cpf:'',protocol:'MUDAR',tags:[]})
   await ana.post('send',{...ref,text:'Ana Silva\nOlá'})
   await ana.post('note',{...ref,text:'Interna'})
-  assert.equal(sent.at(-1),'Ana Silva\nOlá')
+  assert.equal(sent.at(-1),'*Ana Silva - Escrevente autorizado:*\nOlá')
   assert.equal((await current()).protocol,c.protocol)
   const route=p=>p+'?chatId='+c.id
   hooks.onHistory([{phone,id:'arch',at:1,text:'antiga',direction:'in'}])
@@ -81,15 +83,43 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   await events.body.cancel();await second.body.cancel()
   await admin.post('user',{...user,id,name:'Ana Souza',password:''})
   await ana.login('ana')
+  const own=(await ana.state()).chats[0].messages.find(m=>m.text==='Olá')
+  assert.ok(own.canEdit&&own.canDelete)
+  const target={...ref,messageId:own.id}
+  await admin.post('deleteMessage',target,403)
+  await ana.post('deleteMessage',{...ref,messageId:c.messages[1].id},403)
+  await ana.post('deleteMessage',target,502)
+  assert.equal((await current()).messages.find(m=>m.id===own.id).text,'Olá')
+  await ana.post('editMessage',{...target,text:'Corrigido'})
+  assert.deepEqual(changes[0],[phone,own.external,'*Ana Silva - Escrevente autorizado:*\nCorrigido'])
+  assert.ok((await current()).messages.find(m=>m.id===own.id).editedAt)
+  const echo={phone,id:own.external,at:3,text:'Corrigido',direction:'out'}
+  await ana.post('deleteMessage',target)
+  hooks.onHistory([echo])
+  assert.deepEqual(changes[1],[phone,own.external])
+  await ana.post('deleteMessage',target,403)
+  assert.ok(!JSON.stringify(await admin.state()).includes('Corrigido'))
+  assert.ok(!(await (await ana.get(route('history'))).text()).includes('Corrigido'))
   let resolvePhoto,started
   const waiting=new Promise(r=>{started=r})
   photo=()=>new Promise(r=>{resolvePhoto=r;started()})
   const pendingPhoto=ana.get(route('photo'))
   await waiting
   await admin.post('transfer',{...ref,sector:'protesto'})
+  await admin.post('claim',ref)
   resolvePhoto({mime:'image/jpeg',data:Buffer.from('foto')})
   assert.equal((await pendingPhoto).status,403)
-  await admin.post('transfer',{...ref,sector:'notas',ownerId:id})
+  async function acceptTransfer(){
+    await admin.post('transfer',{...ref,sector:'notas',ownerId:id})
+    assert.match(sent.at(-1),/transferindo seu chamado para o setor responsável, aguarde um momento!/)
+    const pendingChat=await current()
+    assert.deepEqual([pendingChat.transferPending,pendingChat.pendingOwnerId,pendingChat.ownerId],[true,id,null])
+    await admin.post('claim',ref,403)
+    await ana.post('send',{...ref,text:'Sem aceite'},403)
+    await ana.post('claim',ref)
+    assert.match(sent.at(-1),/Ana Souza - Escrevente autorizado.*continuidade/)
+  }
+  await acceptTransfer()
   await admin.post('close',ref)
   assert.ok(sent.at(-1).includes(c.protocol))
   assert.match(sent.at(-1),/1 a 5/)
@@ -105,7 +135,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.notEqual(next.protocol,c.protocol)
   assert.equal(next.protocols[0].ownerId,id)
   assert.equal(next.sector,'protesto')
-  assert.equal(next.messages.find(m=>m.text==='Olá').authorName,'Ana Silva')
+  assert.equal(next.messages.find(m=>m.deletedAt&&m.text==='').authorName,'Ana Silva')
   assert.ok(next.messages.filter(m=>m.direction==='out'&&!m.userId).every(m=>m.authorName==='Atendimento automático'))
   assert.ok(!next.messages.some(m=>m.text==='5'))
   hooks.onHistory([{phone,id:'4',at:2,text:'5',direction:'in'}])
@@ -116,8 +146,8 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.equal((await (await admin.get('state?q='+c.protocol)).json()).chats.length,1)
   await admin.post('claim',ref)
   await admin.post('send',{...ref,text:'Continuação'})
-  assert.equal(sent.at(-1),'Administrador\nContinuação')
-  await admin.post('transfer',{...ref,sector:'notas',ownerId:id})
+  assert.equal(sent.at(-1),'*Administrador:*\nContinuação')
+  await acceptTransfer()
   assert.equal((await current()).protocol,next.protocol)
   await ana.post('close',ref)
   await incoming('8','novo');await incoming('9','0')

@@ -4,25 +4,38 @@ const date = at => new Date(at).toLocaleString('pt-BR',{dateStyle:'short',timeSt
 const roles = {triagem:'Triagem',notas:'Notas',protesto:'Protesto',admin:'Administração'}
 const sectors = {...roles}
 delete sectors.admin
-const tabs = {desk:'Atendimento',pedidos:'Pedidos',agenda:'Agenda',daje:'DAJE',protesto:'Protesto',relatorios:'Relatórios',shortcuts:'Atalhos',team:'Equipe',config:'Configurações',audit:'Auditoria'}
-const icons = ['◫','▥','▦','◇','§','▤','/','◎','⚙','≡']
+const tabs = {desk:'Atendimento',pedidos:'Pedidos',agenda:'Agenda',daje:'DAJE',protesto:'Protesto',ranking:'Ranking',relatorios:'Relatórios',shortcuts:'Atalhos',team:'Equipe',config:'Configurações',audit:'Auditoria'}
+const icons = ['◫','▥','▦','◇','§','🏆','▤','/','◎','⚙','≡']
 const services = {pedidos:'Pedidos',agenda:'Agenda',daje:'DAJE',protesto:'Protesto'}
 const btn = (cmd,label,id='',cls='',extra='') => `<button type="button" class="${cls}" data-do="${cmd}" data-id="${esc(id)}" ${extra}>${label}</button>`
 const pressed = x => 'aria-pressed="'+x+'"'
 const empty = text => '<div class="empty">'+text+'</div>'
-const user = id => state.users.find(u=>u.id===id)?.name || (id?'Usuário':'Fila')
+const userObj = id => state?.users.find(u=>u.id===id)
+const user = id => userObj(id)?.name || (id?'Usuário':'Fila')
 const chat = () => state?.chats.find(c=>c.id===chatId)
 const admin = () => state?.me?.role==='admin'
 const hasFlowContract = st => typeof st?.settings?.flowEnabled==='boolean'
 const hasHistoryContract = c => Array.isArray(c?.protocols)
+const hasArchiveContract = st => hasFlowContract(st) || !!st?.chats?.some(hasHistoryContract)
+const hasRankingContract = st => Array.isArray(st?.ranking)
 const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='desk',filter='open',mode='send',alerts=false,renderVersion=0
 let historyModal=null,historyToken=0,returnFocus=null
+let archiveModal=null,archiveToken=0,archiveMsgToken=0,archiveSearchTimer=null,archiveMsgTimer=null
 const photoCache=new Map()
 const PHOTO_TTL=300000
 let photoSession=0,photoUnsupported=false,photoObserver=null
 
+function identityOf(name,jobTitle){
+  const n=String(name||'').trim()
+  const j=String(jobTitle||'').trim()
+  return j?`${n} - ${j}`:n
+}
+function signatureOf(u){
+  const id=identityOf(u?.name,u?.jobTitle)
+  return id?id+':':''
+}
 function clearPhotos(){
   photoSession++
   photoUnsupported=false
@@ -119,15 +132,20 @@ function observeAvatars(root=document){
 }
 function avatarHtml(c,cls=''){
   const initials=esc((c.name||c.phone||'?').slice(0,2).toUpperCase())
+  if(!c.id)return `<span class="avatar ${cls}" aria-hidden="true">${initials}</span>`
   const cached=photoCache.get(c.id)
   const img=cached?.status==='ok'&&cached.url&&cached.until>Date.now()?`<img class="avatar-img" src="${esc(cached.url)}" alt="" loading="lazy">`:''
   return `<span class="avatar ${cls}" data-photo-chat="${esc(c.id)}" aria-hidden="true">${initials}${img}</span>`
 }
 function authorOf(m,c,imported=false){
   const snap=typeof m.authorName==='string'?m.authorName.trim():''
+  const job=typeof m.authorJobTitle==='string'?m.authorJobTitle.trim():''
   if(m.direction==='note')return snap||(m.userId?user(m.userId):'Equipe')
-  if(m.direction==='in')return snap||c.name||c.phone||'Cliente'
-  if(snap)return snap
+  if(m.direction==='in')return snap||c?.name||c?.phone||'Cliente'
+  if(snap){
+    if(snap==='Atendimento automático')return snap
+    return job?identityOf(snap,job):snap
+  }
   if(m.userId)return user(m.userId)
   return imported?'WhatsApp da unidade':'Atendimento automático'
 }
@@ -154,6 +172,13 @@ function closeHistory(){
   historyToken++
   historyModal=null
 }
+function closeArchive(){
+  archiveToken++
+  archiveMsgToken++
+  clearTimeout(archiveSearchTimer)
+  clearTimeout(archiveMsgTimer)
+  archiveModal=null
+}
 function notice(text){
   $('#notice').textContent=text
   if(!$('#notice').matches(':popover-open')) $('#notice').showPopover()
@@ -165,6 +190,7 @@ function lock(){
   events=state=chatId=results=null
   dirty=false
   closeHistory()
+  closeArchive()
   clearPhotos()
   returnFocus=null
   $('aside').classList.remove('expanded')
@@ -177,7 +203,7 @@ function lock(){
   version++
   clearTimeout(retry)
   clearTimeout(searchTimer)
-  dialog.classList.remove('wide')
+  dialog.classList.remove('wide','archive-dialog')
   dialog.close()
   dialog.replaceChildren()
   $('#shell').hidden=true
@@ -185,6 +211,7 @@ function lock(){
   $('#query').value=''
   $('#credentials').reset()
   for(const q of ['header','footer','#list','#history','#page','#profile','nav','#connection','#filters']) $(q).replaceChildren()
+  $('#queue .icon-btn')?.remove()
   view='desk';filter='open';mode='send'
 }
 async function request(body,q){
@@ -196,14 +223,27 @@ async function request(body,q){
   if(!res.ok || data.error) throw Error(data.error || 'Falha na solicitação')
   return data
 }
-async function fetchHistoryPage(id,before=''){
-  const url='/api/history?chatId='+encodeURIComponent(id)+(before?'&before='+encodeURIComponent(before):'')
-  const res=await fetch(url,{cache:'no-store'})
+async function fetchHistoryPage({chatId:cid='',phone='',before='',q=''}){
+  const params=new URLSearchParams()
+  if(phone)params.set('phone',phone)
+  else if(cid)params.set('chatId',cid)
+  if(before)params.set('before',before)
+  if(q)params.set('q',q)
+  const res=await fetch('/api/history?'+params.toString(),{cache:'no-store'})
   if(res.status===401){lock();throw Error('Sessão expirada')}
   let data=null
   try{data=await res.json()}catch{}
-  if(!res.ok || data?.error) throw Error(data?.error || 'Não foi possível carregar o histórico')
+  if(!res.ok || data?.error) throw Error(data?.error || (res.status===404?'Histórico indisponível nesta versão do servidor':'Não foi possível carregar o histórico'))
   return {messages:Array.isArray(data?.messages)?data.messages:[],nextBefore:typeof data?.nextBefore==='string'&&data.nextBefore?data.nextBefore:null}
+}
+async function fetchArchiveContacts(q='',offset=0){
+  const params=new URLSearchParams({q,offset:String(offset)})
+  const res=await fetch('/api/whatsapp?'+params.toString(),{cache:'no-store'})
+  if(res.status===401){lock();throw Error('Sessão expirada')}
+  let data=null
+  try{data=await res.json()}catch{}
+  if(!res.ok || data?.error) throw Error(data?.error || (res.status===404?'Acervo do WhatsApp indisponível nesta versão do servidor':'Não foi possível carregar o acervo'))
+  return {contacts:Array.isArray(data?.contacts)?data.contacts:[],more:!!data?.more}
 }
 function ping(text){
   if(!alerts)return
@@ -229,14 +269,15 @@ function receive(data,external=false){
     for(const c of data.chats){
       if(c.status!=='open')continue
       const prev=old.get(c.id)
-      if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
+      if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
         ping('Novo atendimento ou mensagem pendente')
         break
       }
     }
     if(state.me.role!==data.me.role){
       closeHistory()
-      dialog.classList.remove('wide')
+      closeArchive()
+      dialog.classList.remove('wide','archive-dialog')
       dialog.close()
       $('#page').replaceChildren()
     }
@@ -254,16 +295,24 @@ function receive(data,external=false){
   if(chatId && !chat()){
     chatId=null
     closeHistory()
-    dialog.classList.remove('wide')
-    dialog.close()
+    if(!archiveModal){
+      dialog.classList.remove('wide','archive-dialog')
+      dialog.close()
+    }
   }
   if(historyModal && (!state.chats.some(c=>c.id===historyModal.chatId) || !hasHistoryContract(state.chats.find(c=>c.id===historyModal.chatId)))){
     closeHistory()
-    dialog.classList.remove('wide')
+    dialog.classList.remove('wide','archive-dialog')
+    dialog.close()
+  }
+  if(archiveModal && !admin() && archiveModal.selected && !state.chats.some(c=>c.phone===archiveModal.selected.phone)){
+    closeArchive()
+    dialog.classList.remove('wide','archive-dialog')
     dialog.close()
   }
   render(editing)
   if(historyModal && dialog.open) renderHistoryBody()
+  if(archiveModal && dialog.open) renderArchiveDetail()
 }
 async function refresh(){
   if(busy){dirty=true;return}
@@ -326,7 +375,8 @@ function openChat(id){
 }
 function navigate(next){
   closeHistory()
-  dialog.classList.remove('wide')
+  closeArchive()
+  dialog.classList.remove('wide','archive-dialog')
   dialog.close()
   $('aside').classList.remove('expanded')
   $('#menu').setAttribute('aria-expanded','false')
@@ -337,48 +387,107 @@ function navigate(next){
 function render(editing=false){
   const n=++renderVersion
   if(!admin() && ['audit','config'].includes(view))view='desk'
+  if(view==='ranking' && !hasRankingContract(state))view='desk'
   const wa=state.wa
   $('#connection').className=wa.status
   $('#connection').textContent='● '+({online:'WhatsApp online',offline:'Desconectado',connecting:'Conectando…'}[wa.status]||'Sem conexão')
-  $('nav').innerHTML=Object.entries(tabs).map(([id,label],i)=>!admin() && ['audit','config'].includes(id)?'':btn('view','<i aria-hidden="true">'+icons[i]+'</i>'+label,id,'',pressed(id===view))).join('')
-  $('#profile').innerHTML=`<strong>${esc(state.me.name)}</strong><small>${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('logout','Sair')}</div>`
+  $('nav').innerHTML=Object.entries(tabs).map(([id,label],i)=>{
+    if(!admin() && ['audit','config'].includes(id))return ''
+    if(id==='ranking' && !hasRankingContract(state))return ''
+    return btn('view','<i aria-hidden="true">'+icons[i]+'</i>'+label,id,'',pressed(id===view))
+  }).join('')
+  $('#profile').innerHTML=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('logout','Sair')}</div>`
+  const qHead=$('#queue>.row')
+  if(qHead){
+    let eye=qHead.querySelector('[data-do="archive"]')
+    if(hasArchiveContract(state)){
+      if(!eye){
+        const startBtn=qHead.querySelector('[data-do="start"]')
+        const tmp=document.createElement('div')
+        tmp.innerHTML=btn('archive','👁','','icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"')
+        qHead.insertBefore(tmp.firstElementChild,startBtn)
+      }
+    }else eye?.remove()
+  }
   $('#desk').hidden=view!=='desk'
   $('#page').hidden=view==='desk'
+  $('#page').classList.toggle('ranking-page',view==='ranking')
   if(view==='desk'){queue();thread();return}
-  if(view in services || view==='relatorios'){
+  if(view in services || view==='relatorios' || view==='ranking'){
     if(editing)return
     import('./tools/index.js').then(({render})=>{
-      if(n===renderVersion && state)render($('#page'),{state,act,openChat,view,chatId})
+      if(n===renderVersion && state)render($('#page'),{state,act,openChat,view,chatId,navigate})
     }).catch(()=>{if(n===renderVersion)notice('Falha ao carregar ferramenta')})
   }else management()
+}
+function pendingBadge(c){
+  if(c.status!=='open'||c.ownerId||!c.transferPending)return ''
+  if(c.pendingOwnerId===state.me.id)return '<span class="pend-pill mine">Aceite pendente · para você</span>'
+  if(c.pendingOwnerId)return `<span class="pend-pill">Aguardando aceite · ${esc(user(c.pendingOwnerId))}</span>`
+  return '<span class="pend-pill">Transferida para a fila · aguarda aceite</span>'
 }
 function queue(){
   const groups={open:'Abertas',waiting:'Fila',mine:'Minhas',closed:'Encerradas'}
   const chats=state.chats.filter(c=>!results||results.has(c.id)).sort((a,b)=>b.updatedAt-a.updatedAt)
-  const list=id=>chats.filter(c=>id==='closed'?c.status==='closed':c.status==='open' && (id==='open'||(id==='mine'?c.ownerId===state.me.id:!c.ownerId)))
+  const list=id=>chats.filter(c=>id==='closed'?c.status==='closed':c.status==='open' && (id==='open'||(id==='mine'?c.ownerId===state.me.id||(c.transferPending&&c.pendingOwnerId===state.me.id):!c.ownerId)))
   $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+' '+list(id).length,id,'',pressed(filter===id))).join('')
   $('#list').innerHTML=list(filter).map(c=>{
     const m=c.messages.at(-1)
     const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
+    const pend=pendingBadge(c)
+    const preview=m?.deletedAt?'Mensagem apagada':m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone
     return btn('chat',`${avatarHtml(c)}<span class="summary"><strong>${esc(c.name||c.phone)}</strong>
       <small>${sectors[c.sector]} · ${esc(user(c.ownerId))} · ${date(c.updatedAt)}</small>
-      ${svc}
-      <small>${typing(c)||esc(m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone)}</small></span>`,c.id,'row',pressed(c.id===chatId))
+      ${pend}${svc}
+      <small>${typing(c)||esc(preview)}</small></span>`,c.id,'row',pressed(c.id===chatId))
   }).join('')||empty('Nenhuma conversa nesta lista.')
   observeAvatars($('#list'))
 }
 function typing(c){return state.wa.typing?.includes(c.phone)?'<span class="typing">Digitando…</span>':''}
-const editable=c=>c.status==='open' && (admin()||c.ownerId===state.me.id)
-function media(a){
+const canClaim=c=>c.status==='open' && !c.ownerId && (!c.pendingOwnerId || c.pendingOwnerId===state.me.id)
+const editable=c=>c.status==='open' && !c.transferPending && (admin()||c.ownerId===state.me.id)
+function safeMediaUrl(a){
   if(!a)return ''
-  const src='/api/media/'+encodeURIComponent(a.id)
+  if(typeof a.url==='string' && /^\/(?!\/)/.test(a.url))return a.url
+  if(a.id)return '/api/media/'+encodeURIComponent(a.id)
+  return ''
+}
+function formatSize(size){
+  const n=Number(size)
+  return Number.isFinite(n)&&n>0?' · '+Math.max(1,Math.ceil(n/1024))+' KB':''
+}
+function vcardHtml(text){
+  const raw=String(text||'').trim()
+  if(!raw)return '<div class="vcard-box"><strong>Cartão de contato</strong><small>Sem detalhes legíveis</small></div>'
+  const lines=raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
+  const fn=lines.find(l=>/^FN[:;]/i.test(l))?.replace(/^FN[^:]*:/i,'').trim()
+  const tels=lines.filter(l=>/^TEL[:;]/i.test(l)).map(l=>l.replace(/^TEL[^:]*:/i,'').trim()).filter(Boolean)
+  if(fn||tels.length){
+    return `<div class="vcard-box"><strong>Cartão de contato · ${esc(fn||'Contato')}</strong>${tels.map(t=>`<small class="mono">${esc(t)}</small>`).join('')}</div>`
+  }
+  return `<div class="vcard-box"><strong>Cartão de contato</strong><p>${esc(raw)}</p></div>`
+}
+function mediaHtml(a,kind='',text=''){
+  const isContact=kind==='contact'||kind==='vcard'||(a&&/vcard/i.test(String(a.mime||'')))
+  let out=isContact?vcardHtml(text):''
+  if(!a)return out
+  const src=safeMediaUrl(a)
+  if(!src)return out
+  const mime=String(a.mime||'').split(';')[0].trim().toLowerCase()
+  const name=a.name||'anexo'
   let preview=''
-  if(/^image\/(png|jpeg|gif|webp)$/i.test(a.mime))preview=`<img loading="lazy" src="${src}" alt="Imagem recebida">`
-  if(a.mime.startsWith('audio/'))preview=`<audio controls preload="none" src="${src}"></audio>`
-  if(a.mime==='application/pdf')preview=`<details><summary>Visualizar PDF</summary><iframe loading="lazy" title="Documento PDF" src="${src}"></iframe></details>`
-  return preview+`<a href="${src}" download="${esc(a.name)}">Baixar ${esc(a.name)} · ${Math.ceil(a.size/1024)} KB</a>`
+  if(/^image\/(png|jpeg|jpg|gif|webp)$/i.test(mime))preview=`<img loading="lazy" src="${esc(src)}" alt="${esc(name)}">`
+  else if(mime.startsWith('audio/'))preview=`<audio controls preload="none" src="${esc(src)}"></audio>`
+  else if(/^video\/(mp4|webm)$/.test(mime))preview=`<video controls preload="none" src="${esc(src)}"></video>`
+  else if(mime==='application/pdf')preview=`<details><summary>Visualizar PDF</summary><iframe loading="lazy" title="Documento PDF" src="${esc(src)}"></iframe></details>`
+  return out+preview+`<a href="${esc(src)}" download="${esc(name)}">Baixar ${esc(name)}${formatSize(a.size)}</a>`
 }
 const receipts={sent:'Enviada',delivered:'Entregue',read:'Lida',pending:'Pendente',failed:'Falhou',played:'Reproduzida'}
+function messageMarkers(m){
+  if(m.deletedAt)return ` · <span class="tag-pill" title="Apagada em ${esc(date(m.deletedAt))}">Apagada</span>`
+  if(m.editedAt)return ` · <span class="tag-pill" title="Editada em ${esc(date(m.editedAt))}">Editada</span>`
+  return ''
+}
 function thread(){
   const c=chat(),log=$('#history'),foot=$('footer')
   $('#desk').classList.toggle('active',!!c)
@@ -392,14 +501,16 @@ function thread(){
   const changed=log.dataset.id!==c.id
   const writable=editable(c)
   const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
+  const pend=pendingBadge(c)
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<button type="button" class="proto-chip" data-do="copyProtocol" data-id="${esc(c.id)}" title="Copiar protocolo de atendimento" aria-label="Copiar protocolo de atendimento ${esc(c.protocol.trim())}">Protocolo de atendimento: ${esc(c.protocol.trim())} ⧉</button>`:''
-  const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id):''
+  const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id)+btn('archive','👁',c.id,'icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"'):''
+  const claimLabel=c.transferPending?(c.pendingOwnerId===state.me.id?'Aceitar transferência':'Assumir da fila'):'Assumir'
   $('header').innerHTML=`<div class="row"><button id="back" data-do="back" aria-label="Voltar à fila">←</button>
     ${avatarHtml(c)}
     <div class="summary"><strong>${esc(c.name)}</strong><small>${esc(c.phone)} · ${sectors[c.sector]} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
     ${histBtn}${btn('edit','Ficha')}</div><div class="wrap">
-    ${c.status==='closed'?btn('reopen','Reabrir'):(!c.ownerId?btn('claim','Assumir','','primary'):'')+(writable?btn('transfer','Transferir')+btn('close','Encerrar'):'')}
-    ${proto}${svc}
+    ${c.status==='closed'?btn('reopen','Reabrir'):(canClaim(c)?btn('claim',claimLabel,'','primary'):'')+(writable?btn('transfer','Transferir')+btn('close','Encerrar'):'')}
+    ${pend}${proto}${svc}
     ${c.tags.map(t=>'<small>#'+esc(t)+'</small>').join('')}</div>`
   observeAvatars($('header'))
   const bottom=changed || log.scrollHeight-log.clientHeight-log.scrollTop<65
@@ -408,9 +519,15 @@ function thread(){
   c.messages.forEach((m,i)=>{
     const isAuto=m.direction==='out'&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
     const from=authorOf(m,c,false)
-    const html=`<strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong><p>${esc(m.text)}</p>${media(m.media)}<small>${date(m.at)} ${receipts[m.status]||''}</small>`
+    const showMenu=c.status==='open'&&m.direction==='out'&&!m.deletedAt&&!!(m.canEdit||m.canDelete)
+    const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">⋯</summary><div class="msg-menu-list" role="menu">${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
+    const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
+    const bodyHtml=m.deletedAt
+      ? '<p class="msg-deleted">Mensagem apagada</p>'
+      : `${isContact?'':`<p>${esc(m.text)}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
+    const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${menuHtml}</div>${bodyHtml}<small>${date(m.at)} ${receipts[m.status]||''}${messageMarkers(m)}</small>`
     const node=log.children[i]||log.appendChild(document.createElement('article'))
-    const cls='bubble '+m.direction+(isAuto?' auto':'')
+    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')
     if(node.contentKey!==html||node.className!==cls){
       node.className=cls
       node.innerHTML=html
@@ -418,12 +535,21 @@ function thread(){
     }
   })
   while(log.children.length>c.messages.length)log.lastChild.remove()
-  if(!writable)foot.innerHTML='<small>'+(c.status==='closed'?'Atendimento encerrado.':c.ownerId?'Em atendimento por '+esc(user(c.ownerId)):'Assuma para responder.')+'</small>'
-  else if(changed||!$('#compose')||$('#compose').dataset.mode!==mode){
+  if(!writable){
+    let msg='Assuma para responder.'
+    if(c.status==='closed')msg='Atendimento encerrado.'
+    else if(c.transferPending){
+      if(c.pendingOwnerId===state.me.id)msg='Transferência direcionada a você. Clique em Aceitar transferência para assumir e responder.'
+      else if(c.pendingOwnerId)msg='Transferência aguardando aceite explícito de '+esc(user(c.pendingOwnerId))+'.'
+      else msg='Conversa transferida para a fila do setor. Clique em Assumir da fila para responder.'
+    }else if(c.ownerId)msg='Em atendimento por '+esc(user(c.ownerId))
+    foot.innerHTML='<small>'+msg+'</small>'
+  }else if(changed||!$('#compose')||$('#compose').dataset.mode!==mode){
     const note=mode==='note'
+    const sig=signatureOf(state.me)
     const signHint=note
-      ? `<small class="compose-sign">Nota interna por <strong>${esc(state.me.name)}</strong> · visível apenas à equipe</small>`
-      : `<small class="compose-sign">Resposta assinada como <strong>${esc(state.me.name)}</strong></small>`
+      ? `<small class="compose-sign">Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe</small>`
+      : `<small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong></small>`
     foot.innerHTML=`<form id="compose" data-form="compose" data-mode="${mode}" class="${note?'private':''}">
       <div id="suggest"></div><textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente ou digite / para atalhos'}"></textarea>
       ${signHint}
@@ -451,15 +577,17 @@ const select=(label,key,items,current)=>`<label>${label}<select name="${key}">${
 const check=(key,on,label)=>`<label><input type="checkbox" name="${key}" ${on?'checked':''}> ${label}</label>`
 function modal(action,title,html,id='',save='Salvar'){
   closeHistory()
-  dialog.classList.remove('wide')
+  closeArchive()
+  dialog.classList.remove('wide','archive-dialog')
   dialog.removeAttribute('aria-describedby')
   dialog.innerHTML=`<form data-form="${action}" data-id="${esc(id)}" class="stack"><div class="row"><h2 id="title">${title}</h2>${btn('cancel','Fechar')}</div>${html}${save?'<button class="primary">'+save+'</button>':''}</form>`
-  dialog.showModal()
+  if(!dialog.open)dialog.showModal()
 }
 dialog.onclose=()=>{
   if(!dialog.open){
     closeHistory()
-    dialog.classList.remove('wide')
+    closeArchive()
+    dialog.classList.remove('wide','archive-dialog')
     dialog.removeAttribute('aria-describedby')
     dialog.replaceChildren()
     if(returnFocus?.isConnected){try{returnFocus.focus()}catch{}}
@@ -468,7 +596,14 @@ dialog.onclose=()=>{
 }
 function owners(){
   const sector=$('dialog select[name=sector]').value
-  $('dialog select[name=ownerId]').innerHTML=options({'':'Fila do setor',...Object.fromEntries(state.users.filter(u=>u.active&&(u.role===sector||u.role==='admin')).map(u=>[u.id,u.name]))})
+  $('dialog select[name=ownerId]').innerHTML=options({'':'Fila do setor',...Object.fromEntries(state.users.filter(u=>u.active&&(u.role===sector||u.role==='admin')).map(u=>[u.id,identityOf(u.name,u.jobTitle)]))})
+}
+function updateUserSigPreview(){
+  const form=$('dialog form[data-form="user"]')
+  const out=$('#user-sig-preview')
+  if(!form||!out)return
+  const sig=signatureOf({name:form.elements.name.value,jobTitle:form.elements.jobTitle?.value})
+  out.textContent=sig||'(Informe o nome completo)'
 }
 function ficha(c){
   const links=Object.entries(services).map(([id,label])=>btn('view',label+' · '+c.records.filter(r=>r.type===(id==='pedidos'?'pedido':id)).length,id)).join('')
@@ -483,13 +618,14 @@ function ficha(c){
   if(!editable(c))dialog.querySelectorAll('input').forEach(el=>el.disabled=true)
   observeAvatars(dialog)
 }
-function mergeHistory(chatMessages,remoteMessages){
+function mergeHistory(chatMessages,remoteMessages,{excludeNotes=false}={}){
   const merged=[]
   const seenIds=new Set()
   const seenExt=new Set()
   const byId=new Map()
   const byExt=new Map()
   for(const m of chatMessages||[]){
+    if(excludeNotes && m.direction==='note')continue
     const item={
       id:m.id||'',
       external:m.external||null,
@@ -498,9 +634,13 @@ function mergeHistory(chatMessages,remoteMessages){
       text:m.text??'',
       userId:m.userId??null,
       authorName:m.authorName??null,
+      authorJobTitle:m.authorJobTitle??null,
       status:m.status||'',
       media:m.media||null,
       kind:m.kind||'',
+      editedAt:m.editedAt??null,
+      deletedAt:m.deletedAt??null,
+      recoverable:!!m.recoverable,
       imported:false
     }
     merged.push(item)
@@ -508,11 +648,16 @@ function mergeHistory(chatMessages,remoteMessages){
     if(item.external){seenExt.add(item.external);byExt.set(item.external,item)}
   }
   for(const r of remoteMessages||[]){
+    if(excludeNotes && r.direction==='note')continue
     const ext=r.external||null
     const id=r.id||''
     const dup=(ext&&byExt.get(ext))||(id&&byId.get(id))
     if(dup){
       if(!dup.authorName && typeof r.authorName==='string' && r.authorName.trim())dup.authorName=r.authorName.trim()
+      if(!dup.authorJobTitle && typeof r.authorJobTitle==='string' && r.authorJobTitle.trim())dup.authorJobTitle=r.authorJobTitle.trim()
+      if(!dup.media && r.media)dup.media=r.media
+      if(!dup.kind && r.kind)dup.kind=r.kind
+      if(r.recoverable && !dup.media)dup.recoverable=true
       continue
     }
     if(ext&&seenExt.has(ext))continue
@@ -527,25 +672,46 @@ function mergeHistory(chatMessages,remoteMessages){
       text:r.text??'',
       userId:r.userId??null,
       authorName:r.authorName??null,
+      authorJobTitle:r.authorJobTitle??null,
       status:'',
-      media:null,
+      media:r.media||null,
       kind:r.kind||'',
+      editedAt:r.editedAt??null,
+      deletedAt:r.deletedAt??null,
+      recoverable:!!r.recoverable,
       imported:true
     })
   }
   merged.sort((a,b)=>(a.at-b.at)||(Number(a.imported)-Number(b.imported))||String(a.id).localeCompare(String(b.id)))
   return merged
 }
-const kindLabels={image:'Imagem',audio:'Áudio',video:'Vídeo',document:'Documento',sticker:'Figurinha',location:'Localização',contact:'Contato',reaction:'Reação'}
+const kindLabels={image:'Imagem',audio:'Áudio',video:'Vídeo',document:'Documento',sticker:'Figurinha',location:'Localização',contact:'Contato',vcard:'Contato',reaction:'Reação'}
+function renderHistoryMessage(m,contactLike,phone,recoveringId){
+  const isAuto=m.direction==='out'&&!m.imported&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
+  const from=authorOf(m,contactLike,m.imported)
+  const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
+  const kindTag=m.kind&&m.kind!=='text'&&!isContact?`<span class="tag-pill">${esc(kindLabels[m.kind]||m.kind)}</span> `:''
+  const originTag=m.imported?' · WhatsApp':''
+  const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.imported?' hist-wa':'')+(m.deletedAt?' deleted':'')
+  const bodyHtml=m.deletedAt
+    ? '<p class="msg-deleted">Mensagem apagada</p>'
+    : `${isContact?'':`<p>${kindTag}${esc(m.text||(m.media?.name||''))}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
+  const recoverHtml=m.recoverable&&!m.deletedAt&&phone&&m.id
+    ? `<div class="media-actions">${btn('recoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
+    : ''
+  return `<article class="${cls}"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${bodyHtml}${recoverHtml}<small>${m.at?date(m.at):'—'}${originTag}${m.status&&receipts[m.status]?' · '+receipts[m.status]:''}${messageMarkers(m)}</small></article>`
+}
 function openHistoryDialog(c){
   if(!c||!hasHistoryContract(c))return
+  closeArchive()
   returnFocus=document.activeElement
   const tok=++historyToken
-  historyModal={chatId:c.id,token:tok,remote:[],nextBefore:null,loading:true,requesting:false,loaded:false,error:'',status:''}
+  historyModal={chatId:c.id,token:tok,remote:[],nextBefore:null,loading:true,requesting:false,loaded:false,error:'',status:'',recoveringId:null}
+  dialog.classList.remove('archive-dialog')
   dialog.classList.add('wide')
   dialog.setAttribute('aria-describedby','history-disclaimer')
   dialog.innerHTML=`<section class="history-panel" aria-labelledby="title">
-    <div class="row"><h2 id="title">Histórico · ${esc(c.name||c.phone)}</h2>${btn('cancel','Fechar')}</div>
+    <div class="row"><h2 id="title">Histórico · ${esc(c.name||c.phone)}</h2>${btn('archive','👁 Acervo',c.id,'ghost-sm')}${btn('cancel','Fechar')}</div>
     <p id="history-disclaimer" class="callout warn">Exibe apenas o histórico disponibilizado pelo WhatsApp para este contato, além dos registros do sistema. Mensagens muito antigas, apagadas ou não sincronizadas podem não estar disponíveis.</p>
     <div class="wrap">
       ${btn('historyRequest','Solicitar ao WhatsApp',c.id,'primary')}
@@ -555,7 +721,7 @@ function openHistoryDialog(c){
     <div id="history-alert" class="history-alert" role="alert"></div>
     <div id="history-scroll" class="history-scroll"></div>
   </section>`
-  dialog.showModal()
+  if(!dialog.open)dialog.showModal()
   renderHistoryBody()
   void loadHistoryBatch(false)
 }
@@ -568,7 +734,7 @@ async function loadHistoryBatch(older){
   historyModal.error=''
   renderHistoryBody()
   try{
-    const data=await fetchHistoryPage(targetId,before)
+    const data=await fetchHistoryPage({chatId:targetId,before})
     if(!historyModal||historyModal.token!==tok||historyModal.chatId!==targetId||!state)return
     historyModal.remote=older?[...historyModal.remote,...data.messages]:data.messages
     historyModal.nextBefore=data.nextBefore
@@ -608,22 +774,225 @@ function renderHistoryBody(preserveScroll=false){
   const merged=mergeHistory(c.messages,historyModal.remote)
   const moreHtml=historyModal.nextBefore
     ? `<div class="row">${btn('historyMore',historyModal.loading?'Carregando…':'Carregar anteriores',c.id,'',historyModal.loading?'disabled':'')}</div>`
-    : (historyModal.loaded?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
-  const itemsHtml=merged.map(m=>{
-    const isAuto=m.direction==='out'&&!m.imported&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
-    const from=authorOf(m,c,m.imported)
-    const kindTag=m.kind&&m.kind!=='text'?`<span class="tag-pill">${esc(kindLabels[m.kind]||m.kind)}</span> `:''
-    const originTag=m.imported?' · WhatsApp':''
-    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.imported?' hist-wa':'')
-    return `<article class="${cls}"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong><p>${kindTag}${esc(m.text||(m.media?.name||''))}</p>${media(m.media)}<small>${m.at?date(m.at):'—'}${originTag}${m.status&&receipts[m.status]?' · '+receipts[m.status]:''}</small></article>`
-  }).join('')||(historyModal.loading?'<small>Carregando mensagens…</small>':'<small>Nenhuma mensagem disponível.</small>')
+    : (historyModal.loaded&&!historyModal.error?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
+  const itemsHtml=merged.map(m=>renderHistoryMessage(m,c,c.phone,historyModal.recoveringId)).join('')
+    ||(historyModal.loading?'<small>Carregando mensagens…</small>':historyModal.error?'<small>Não foi possível obter mensagens do WhatsApp no momento.</small>':'<small>Nenhuma mensagem disponível.</small>')
   scroll.innerHTML=`<div class="stack">
     <div><h3>Protocolos de atendimento</h3>${protoHtml}</div>
     <div class="stack"><h3>Histórico unificado de mensagens</h3>${moreHtml}<div class="history-log" role="log" aria-label="Histórico unificado">${itemsHtml}</div></div>
   </div>`
   if(preserveScroll)scroll.scrollTop=Math.max(0,prevTop+(scroll.scrollHeight-prevHeight))
 }
-const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',rating:'Avaliação'}
+const archiveTypeLabels={all:'Todos',text:'Texto',image:'Imagens',document:'Documentos',audio:'Áudio',contact:'Contatos'}
+function matchesArchiveType(m,type){
+  if(type==='all')return true
+  const mime=String(m.media?.mime||'').toLowerCase()
+  const kind=String(m.kind||'').toLowerCase()
+  if(type==='image')return kind==='image'||mime.startsWith('image/')
+  if(type==='audio')return kind==='audio'||mime.startsWith('audio/')
+  if(type==='contact')return kind==='contact'||kind==='vcard'||mime.includes('vcard')
+  if(type==='document')return kind==='document'||(!!m.media&&!mime.startsWith('image/')&&!mime.startsWith('audio/')&&!mime.includes('vcard'))
+  if(type==='text')return !m.media && (!kind||kind==='text')
+  return true
+}
+function openArchiveDialog(initialChat=null){
+  if(!state)return
+  closeHistory()
+  closeArchive()
+  returnFocus=document.activeElement
+  const tok=++archiveToken
+  const selected=initialChat?{phone:initialChat.phone,name:initialChat.name||initialChat.phone,chatId:initialChat.id}:null
+  archiveModal={
+    token:tok,msgToken:++archiveMsgToken,
+    contactQuery:'',contacts:[],more:false,loadingContacts:true,contactsLoaded:false,contactsError:'',
+    selected,msgQuery:'',typeFilter:'all',remote:[],nextBefore:null,loadingMsgs:!!selected,msgsLoaded:false,msgsError:'',
+    requesting:false,status:'',recoveringId:null
+  }
+  dialog.classList.add('wide','archive-dialog')
+  dialog.setAttribute('aria-describedby','archive-disclaimer')
+  dialog.innerHTML=`<section class="history-panel" aria-labelledby="title">
+    <div class="row"><h2 id="title">Acervo do WhatsApp</h2>${btn('cancel','Fechar')}</div>
+    <p id="archive-disclaimer" class="callout warn">Exibe apenas contatos e mensagens disponibilizados pelo WhatsApp e permitidos ao seu perfil. Notas internas da equipe não aparecem nesta visão.</p>
+    <div id="archive-grid" class="archive-grid${selected?' selected':''}">
+      <div class="archive-pane archive-contacts">
+        <input type="search" id="archive-contact-q" placeholder="Buscar contato ou telefone…" aria-label="Buscar contatos no acervo">
+        <div id="archive-contacts-alert" class="history-alert" role="alert"></div>
+        <div id="archive-contacts-list" class="archive-list" role="list"></div>
+      </div>
+      <div class="archive-pane archive-detail">
+        <div id="archive-detail-head"></div>
+        <div id="archive-detail-alert" class="history-alert" role="alert"></div>
+        <div id="archive-detail-body" class="archive-msgs"></div>
+      </div>
+    </div>
+  </section>`
+  if(!dialog.open)dialog.showModal()
+  $('#archive-contact-q').oninput=e=>{
+    if(!archiveModal)return
+    archiveModal.contactQuery=e.target.value
+    clearTimeout(archiveSearchTimer)
+    archiveSearchTimer=setTimeout(()=>void loadArchiveContacts(false),240)
+  }
+  renderArchiveContacts()
+  renderArchiveDetail()
+  void loadArchiveContacts(false)
+  if(selected)void loadArchiveMessages(false)
+}
+async function loadArchiveContacts(more){
+  if(!archiveModal)return
+  const tok=archiveModal.token
+  const q=archiveModal.contactQuery.trim()
+  const offset=more?archiveModal.contacts.length:0
+  archiveModal.loadingContacts=true
+  archiveModal.contactsError=''
+  renderArchiveContacts()
+  try{
+    const data=await fetchArchiveContacts(q,offset)
+    if(!archiveModal||archiveModal.token!==tok||!state)return
+    if(more){
+      const seen=new Set(archiveModal.contacts.map(x=>x.phone))
+      archiveModal.contacts=[...archiveModal.contacts,...data.contacts.filter(x=>!seen.has(x.phone))]
+    }else archiveModal.contacts=data.contacts
+    archiveModal.more=data.more
+    archiveModal.contactsLoaded=true
+    archiveModal.loadingContacts=false
+    renderArchiveContacts()
+  }catch(e){
+    if(!archiveModal||archiveModal.token!==tok)return
+    archiveModal.loadingContacts=false
+    archiveModal.contactsError=e.message||'Não foi possível carregar contatos do acervo'
+    renderArchiveContacts()
+  }
+}
+function renderArchiveContacts(){
+  if(!archiveModal||!dialog.open)return
+  const list=$('#archive-contacts-list')
+  const alertEl=$('#archive-contacts-alert')
+  if(!list)return
+  if(alertEl)alertEl.textContent=archiveModal.contactsError||''
+  if(!archiveModal.contacts.length){
+    if(archiveModal.loadingContacts)list.innerHTML='<small>Carregando contatos do acervo…</small>'
+    else if(archiveModal.contactsError)list.innerHTML='<small>Não foi possível consultar o acervo neste momento.</small>'
+    else if(archiveModal.contactQuery.trim())list.innerHTML=`<small>Nenhum contato encontrado para “${esc(archiveModal.contactQuery.trim())}”.</small>`
+    else list.innerHTML=`<small>${admin()?'Nenhum contato arquivado disponibilizado pelo WhatsApp.':'Nenhum contato arquivado disponível para o seu setor.'}</small>`
+    return
+  }
+  const selPhone=archiveModal.selected?.phone||''
+  list.innerHTML=archiveModal.contacts.map(c=>{
+    const linked=c.chatId?state?.chats.find(x=>x.id===c.chatId):null
+    const badge=c.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">Somente WhatsApp</span>'
+    return `<button type="button" class="archive-contact" data-do="archiveSelect" data-id="${esc(c.phone)}" ${pressed(c.phone===selPhone)}>
+      ${avatarHtml({id:linked?.id||'',name:c.name,phone:c.phone})}
+      <span class="summary"><strong>${esc(c.name||c.phone)}</strong>
+      <small class="mono">${esc(c.phone)}${c.lastAt?' · '+date(c.lastAt):''}</small>
+      ${badge}
+      <small>${esc(c.preview||'')}</small></span>
+    </button>`
+  }).join('')+(archiveModal.more?btn('archiveMoreContacts',archiveModal.loadingContacts?'Carregando…':'Carregar mais contatos','','',archiveModal.loadingContacts?'disabled':''):'')
+  observeAvatars(list)
+}
+async function loadArchiveMessages(older){
+  if(!archiveModal?.selected)return
+  const tok=archiveModal.token
+  const mTok=older?archiveModal.msgToken:++archiveModal.msgToken
+  const phone=archiveModal.selected.phone
+  const q=archiveModal.msgQuery.trim()
+  const before=older?archiveModal.nextBefore:''
+  if(older && !before)return
+  archiveModal.loadingMsgs=true
+  archiveModal.msgsError=''
+  renderArchiveDetail()
+  try{
+    const data=await fetchHistoryPage({phone,before,q})
+    if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok||archiveModal.selected?.phone!==phone||!state)return
+    const clean=data.messages.filter(m=>m.direction!=='note')
+    archiveModal.remote=older?[...archiveModal.remote,...clean]:clean
+    archiveModal.nextBefore=data.nextBefore
+    archiveModal.msgsLoaded=true
+    archiveModal.loadingMsgs=false
+    renderArchiveDetail(older)
+  }catch(e){
+    if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok)return
+    archiveModal.loadingMsgs=false
+    archiveModal.msgsError=e.message||'Não foi possível carregar as mensagens do acervo'
+    renderArchiveDetail()
+  }
+}
+function renderArchiveDetail(preserveScroll=false){
+  if(!archiveModal||!dialog.open)return
+  const grid=$('#archive-grid')
+  const head=$('#archive-detail-head')
+  const body=$('#archive-detail-body')
+  const alertEl=$('#archive-detail-alert')
+  if(!head||!body)return
+  const sel=archiveModal.selected
+  grid?.classList.toggle('selected',!!sel)
+  if(alertEl)alertEl.textContent=archiveModal.msgsError||''
+  if(!sel){
+    head.innerHTML=''
+    body.innerHTML=empty('Selecione um contato do acervo para consultar as mensagens e anexos.')
+    return
+  }
+  const linkedChat=state?.chats.find(c=>(sel.chatId&&c.id===sel.chatId)||c.phone===sel.phone)||null
+  if(!head.dataset.phone||head.dataset.phone!==sel.phone){
+    head.dataset.phone=sel.phone
+    head.innerHTML=`<div class="stack" style="gap:8px">
+      <div class="row">
+        ${btn('archiveBack','← Contatos','','archive-back ghost-sm')}
+        <div class="summary"><strong>${esc(sel.name||sel.phone)}</strong><small class="mono">${esc(sel.phone)}${linkedChat?' · Vinculado ao sistema':' · Conversa anterior sem atendimento ativo'}</small></div>
+        ${linkedChat?btn('chat','Abrir conversa',linkedChat.id,'ghost-sm'):''}
+      </div>
+      <div class="wrap">
+        ${btn('archiveRequest','Solicitar ao WhatsApp',sel.phone,'primary ghost-sm')}
+        ${btn('archiveReload','Recarregar',sel.phone,'ghost-sm')}
+        <small id="archive-status" aria-live="polite"></small>
+      </div>
+      <input type="search" id="archive-msg-q" value="${esc(archiveModal.msgQuery)}" placeholder="Buscar texto ou nome de arquivo…" aria-label="Buscar texto ou arquivo neste contato">
+      <div id="archive-type-filters" class="archive-filters"></div>
+    </div>`
+    $('#archive-msg-q').oninput=e=>{
+      if(!archiveModal)return
+      archiveModal.msgQuery=e.target.value
+      clearTimeout(archiveMsgTimer)
+      archiveMsgTimer=setTimeout(()=>void loadArchiveMessages(false),240)
+    }
+  }
+  const reqBtn=head.querySelector('[data-do="archiveRequest"]')
+  const relBtn=head.querySelector('[data-do="archiveReload"]')
+  if(reqBtn)reqBtn.disabled=archiveModal.requesting
+  if(relBtn)relBtn.disabled=archiveModal.loadingMsgs
+  const statusEl=$('#archive-status')
+  if(statusEl)statusEl.textContent=archiveModal.status||(archiveModal.loadingMsgs?'Carregando mensagens…':'')
+  const filterBox=$('#archive-type-filters')
+  if(filterBox){
+    filterBox.innerHTML=Object.entries(archiveTypeLabels).map(([k,label])=>btn('archiveType',label,k,'',pressed(archiveModal.typeFilter===k))).join('')
+  }
+  const prevHeight=body.scrollHeight,prevTop=body.scrollTop
+  // Sem q, mesclar arquivo com chat.messages (excluindo notas internas); com q, usar resultado já combinado do servidor (sem notas internas).
+  const baseChatMsgs=!archiveModal.msgQuery.trim()&&linkedChat?linkedChat.messages:[]
+  const merged=mergeHistory(baseChatMsgs,archiveModal.remote,{excludeNotes:true})
+  const filtered=merged.filter(m=>matchesArchiveType(m,archiveModal.typeFilter))
+  const moreHtml=archiveModal.nextBefore
+    ? `<div class="row">${btn('archiveMoreMsgs',archiveModal.loadingMsgs?'Carregando…':'Carregar anteriores',sel.phone,'ghost-sm',archiveModal.loadingMsgs?'disabled':'')}</div>`
+    : (archiveModal.msgsLoaded&&!archiveModal.msgsError?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
+  let listHtml=''
+  if(filtered.length){
+    listHtml=filtered.map(m=>renderHistoryMessage(m,linkedChat||sel,sel.phone,archiveModal.recoveringId)).join('')
+  }else if(archiveModal.loadingMsgs){
+    listHtml='<small>Carregando mensagens do acervo…</small>'
+  }else if(archiveModal.msgsError){
+    listHtml='<small>Não foi possível carregar as mensagens deste contato.</small>'
+  }else if(merged.length && archiveModal.typeFilter!=='all'){
+    listHtml=`<small>Nenhuma mensagem do tipo “${esc(archiveTypeLabels[archiveModal.typeFilter])}” nas páginas carregadas.${archiveModal.nextBefore?' Clique em Carregar anteriores para buscar em páginas mais antigas.':''}</small>`
+  }else if(archiveModal.msgQuery.trim()){
+    listHtml=`<small>Nenhuma mensagem ou arquivo encontrado para “${esc(archiveModal.msgQuery.trim())}”.</small>`
+  }else{
+    listHtml='<small>Nenhuma mensagem disponibilizada pelo WhatsApp para este contato.</small>'
+  }
+  body.innerHTML=`${moreHtml}<div class="history-log" role="log" aria-label="Mensagens do acervo">${listHtml}</div>`
+  if(preserveScroll)body.scrollTop=Math.max(0,prevTop+(body.scrollHeight-prevHeight))
+}
+const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',rating:'Avaliação',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
 function serviceRowHtml(item,index,total){
   const sec=sectors[item.sector]?item.sector:'triagem'
   return `<div class="svc-row">
@@ -666,7 +1035,8 @@ function updateFlowPreview(){
   const list=readFlowServices(form).map(x=>({label:x.label.trim(),sector:x.sector})).filter(x=>x.label)
   const numbered=list.map((item,i)=>`${i+1} - ${item.label}`).join('\n')
   const welcomePreview=[welcome||'(Escreva o texto inicial de boas-vindas)',numbered].filter(Boolean).join('\n\n')
-  const claimPreview=(claim||'Olá! Meu nome é {nome} e vou dar continuidade ao seu atendimento.').replaceAll('{nome}',state?.me?.name||'Atendente')
+  const meIdentity=identityOf(state?.me?.name||'Atendente',state?.me?.jobTitle)
+  const claimPreview=(claim||'Olá! Meu nome é {nome} e vou dar continuidade ao seu atendimento.').replaceAll('{nome}',meIdentity)
   const wEl=$('#preview-welcome')
   const cEl=$('#preview-claim')
   if(wEl)wEl.textContent=welcomePreview
@@ -689,12 +1059,13 @@ function management(){
           <small>Cada número responde automaticamente e direciona a conversa ao setor escolhido (Notas, Protesto ou Triagem).</small>
           <div id="flow-services" class="svc-list"></div>
         </div>
-        ${area('Saudação ao assumir atendimento (use {nome} para o atendente e informe continuidade)','claimText',s.claimText??'','placeholder="Olá! Sou {nome} e darei continuidade ao seu atendimento."',2048)}
+        ${area('Saudação ao assumir atendimento (independe do menu; use {nome} para nome e função)','claimText',s.claimText??'','placeholder="Olá! Sou {nome} e darei continuidade ao seu atendimento."',2048)}
+        <div class="callout"><strong>Saudação ao assumir e transferências:</strong> a saudação acima é enviada sempre que alguém assume ou aceita a conversa com o WhatsApp online, sem depender do menu inicial. Ao transferir, o cliente recebe aviso de encaminhamento e a conversa aguarda aceite explícito (via Assumir) do atendente designado ou da fila.</div>
         <div class="callout"><strong>Avaliação opcional no fechamento:</strong> quando a automação estiver ativa e o atendimento for encerrado, o cliente recebe uma solicitação opcional para avaliar o atendimento (nota de 1 a 5). A resposta é facultativa e não condiciona nenhum serviço do cartório.</div>
         <div class="preview-box" aria-live="polite">
           <h3>Prévia das mensagens automáticas</h3>
           <article class="bubble out auto"><strong>Atendimento automático · Boas-vindas</strong><p id="preview-welcome"></p></article>
-          <article class="bubble out auto"><strong>Atendimento automático · Ao assumir (continuidade)</strong><p id="preview-claim"></p></article>
+          <article class="bubble out auto"><strong>Atendimento automático · Ao assumir (independe do menu)</strong><p id="preview-claim"></p></article>
         </div>
         <button class="primary">Salvar automação</button>
       </form>`:''
@@ -719,11 +1090,11 @@ function management(){
       <small>Conexão não oficial via Baileys. Há risco de desconexão ou bloqueio.</small>
       ${wa.status==='offline'?btn('connect','Conectar','','primary'):btn('disconnect','Desconectar')}`
   }
-  if(view==='team')page.innerHTML=title+(admin()?btn('user','+ Usuário'):'')+state.users.map(u=>`<div class="entry row"><div><strong>${esc(u.name)}</strong> · ${roles[u.role]}<small>${esc(u.login)} · ${u.active?'Ativo':'Inativo'} · ${state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length} em atendimento</small></div>${admin()?btn('user','Editar',u.id):''}</div>`).join('')
+  if(view==='team')page.innerHTML=title+(admin()?btn('user','+ Usuário'):'')+state.users.map(u=>`<div class="entry row"><div><strong>${esc(u.name)}</strong>${u.jobTitle?' · '+esc(u.jobTitle):''} <span class="tag-pill">${roles[u.role]}</span><small>${esc(u.login)} · ${u.active?'Ativo':'Inativo'} · ${state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length} em atendimento</small></div>${admin()?btn('user','Editar',u.id):''}</div>`).join('')
   if(view==='shortcuts')page.innerHTML=title+btn('shortcut','+ Atalho')+state.shortcuts.map(s=>`<div class="entry"><strong>/${esc(s.key.replace(/^\//,''))}</strong> · ${sectors[s.sector]}<p>${esc(s.text)}</p><div class="wrap">${btn('shortcut','Editar',s.id)}${btn('deleteShortcut','Excluir',s.id)}</div></div>`).join('')
   if(view==='audit')page.innerHTML=title+state.audit.map(a=>`<div class="entry row"><div>${esc(actions[a.action]||a.action)} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')
 }
-async function click(cmd,id){
+async function click(cmd,id,btnEl){
   const c=chat()
   switch(cmd){
     case 'cancel':return dialog.close()
@@ -739,6 +1110,140 @@ async function click(cmd,id){
     }
     case 'copyValue':return copyText(id,'Protocolo de atendimento')
     case 'history':return openHistoryDialog(state?.chats.find(x=>x.id===id)||c)
+    case 'archive':return openArchiveDialog(id?state?.chats.find(x=>x.id===id)||null:null)
+    case 'archiveBack':
+      if(archiveModal){
+        archiveModal.selected=null
+        const head=$('#archive-detail-head')
+        if(head)delete head.dataset.phone
+        renderArchiveDetail()
+        renderArchiveContacts()
+      }
+      return
+    case 'archiveSelect':{
+      if(!archiveModal)return
+      const picked=archiveModal.contacts.find(x=>x.phone===id)
+      if(!picked)return
+      archiveModal.selected={phone:picked.phone,name:picked.name,chatId:picked.chatId}
+      archiveModal.msgQuery=''
+      archiveModal.typeFilter='all'
+      archiveModal.remote=[]
+      archiveModal.nextBefore=null
+      archiveModal.msgsLoaded=false
+      archiveModal.msgsError=''
+      archiveModal.status=''
+      renderArchiveContacts()
+      renderArchiveDetail()
+      return loadArchiveMessages(false)
+    }
+    case 'archiveMoreContacts':return loadArchiveContacts(true)
+    case 'archiveMoreMsgs':return loadArchiveMessages(true)
+    case 'archiveType':
+      if(archiveModal){
+        archiveModal.typeFilter=id in archiveTypeLabels?id:'all'
+        renderArchiveDetail()
+      }
+      return
+    case 'archiveReload':
+      if(archiveModal){
+        archiveModal.status=''
+        return loadArchiveMessages(false)
+      }
+      return
+    case 'archiveRequest':{
+      if(!archiveModal?.selected||archiveModal.requesting)return
+      const phone=archiveModal.selected.phone,tok=archiveModal.token
+      archiveModal.requesting=true
+      archiveModal.msgsError=''
+      archiveModal.status='Solicitando histórico ao WhatsApp…'
+      renderArchiveDetail()
+      try{
+        await act({action:'history',phone})
+        if(archiveModal&&archiveModal.token===tok&&archiveModal.selected?.phone===phone){
+          archiveModal.requesting=false
+          archiveModal.status='Solicitação enviada ao WhatsApp. Clique em Recarregar após alguns instantes.'
+          renderArchiveDetail()
+        }
+      }catch(e){
+        if(archiveModal&&archiveModal.token===tok){
+          archiveModal.requesting=false
+          archiveModal.status=''
+          archiveModal.msgsError=e.message||'Não foi possível solicitar o histórico ao WhatsApp'
+          renderArchiveDetail()
+        }
+        notice(e.message)
+      }
+      return
+    }
+    case 'recoverMedia':{
+      const phone=btnEl?.dataset.phone||''
+      if(!phone||!id)return
+      if(historyModal){
+        if(historyModal.recoveringId)return
+        const tok=historyModal.token
+        historyModal.recoveringId=id
+        historyModal.error=''
+        renderHistoryBody()
+        try{
+          await act({action:'recoverMedia',phone,messageId:id})
+          if(historyModal&&historyModal.token===tok){
+            historyModal.recoveringId=null
+            notice('Mídia recuperada com sucesso')
+            await loadHistoryBatch(false)
+          }
+        }catch(e){
+          if(historyModal&&historyModal.token===tok){
+            historyModal.recoveringId=null
+            historyModal.error=e.message||'Não foi possível recuperar a mídia arquivada.'
+            renderHistoryBody()
+          }
+          notice(e.message||'Não foi possível recuperar a mídia arquivada.')
+        }
+        return
+      }
+      if(archiveModal){
+        if(archiveModal.recoveringId)return
+        const tok=archiveModal.token
+        archiveModal.recoveringId=id
+        archiveModal.msgsError=''
+        renderArchiveDetail()
+        try{
+          await act({action:'recoverMedia',phone,messageId:id})
+          if(archiveModal&&archiveModal.token===tok){
+            archiveModal.recoveringId=null
+            notice('Mídia recuperada com sucesso')
+            await loadArchiveMessages(false)
+          }
+        }catch(e){
+          if(archiveModal&&archiveModal.token===tok){
+            archiveModal.recoveringId=null
+            archiveModal.msgsError=e.message||'Não foi possível recuperar a mídia arquivada.'
+            renderArchiveDetail()
+          }
+          notice(e.message||'Não foi possível recuperar a mídia arquivada.')
+        }
+      }
+      return
+    }
+    case 'editMsg':{
+      btnEl?.closest('details')?.removeAttribute('open')
+      const m=c?.messages.find(x=>x.id===id)
+      if(!c||!m||!m.canEdit||m.deletedAt)return
+      return modal('editMessage','Editar mensagem',`<div class="callout">A solicitação de edição será enviada ao WhatsApp. A atualização depende do recebimento no aplicativo do destinatário.</div>${area('Novo texto da mensagem','text',m.text,'required')}`,m.id,'Enviar edição')
+    }
+    case 'deleteMsg':{
+      btnEl?.closest('details')?.removeAttribute('open')
+      const m=c?.messages.find(x=>x.id===id)
+      if(!c||!m||!m.canDelete||m.deletedAt)return
+      if(!confirm('Solicitar "Apagar para todos" no WhatsApp? A remoção depende da entrega no aplicativo do destinatário.'))return
+      try{
+        await act({action:'deleteMessage',chatId:c.id,messageId:m.id})
+        notice('Solicitação de exclusão enviada ao WhatsApp')
+      }catch(e){
+        notice(e.message||'Falha ao solicitar exclusão. Não há confirmação de entrega.')
+      }
+      return
+    }
     case 'historyMore':return loadHistoryBatch(true)
     case 'historyReload':
       if(historyModal){
@@ -823,7 +1328,7 @@ async function click(cmd,id){
     }
     case 'start':return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
     case 'transfer':
-      modal(cmd,'Transferir',select('Setor','sector',sectors,c.sector)+select('Responsável','ownerId',{}),c.id,'Transferir')
+      modal(cmd,'Transferir','<div class="callout">Ao transferir, o cliente receberá aviso de encaminhamento. A conversa ficará aguardando aceite explícito do atendente designado ou da fila pelo botão Assumir.</div>'+select('Setor','sector',sectors,c.sector)+select('Responsável','ownerId',{}),c.id,'Transferir')
       $('dialog select[name=sector]').onchange=owners
       return owners()
     case 'edit':return ficha(c)
@@ -833,7 +1338,19 @@ async function click(cmd,id){
     }
     case 'user':{
       const u=state.users.find(t=>t.id===id)||{}
-      return modal(cmd,'Usuário',field('Nome','name',u.name)+field('Login','login',u.login)+field(id?'Nova senha (opcional)':'Senha','password','','password','minlength="8" maxlength="256" autocomplete="new-password" '+(id?'':'required'))+select('Perfil','role',roles,u.role)+check('active',u.active??true,'Ativo'),id)
+      modal(cmd,'Usuário',
+        field('Nome completo','name',u.name,'text','required maxlength="120"')+
+        field('Função no tabelionato (opcional)','jobTitle',u.jobTitle??'','text','maxlength="120" placeholder="Ex.: Escrevente, Auxiliar de Protesto"')+
+        '<div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><strong id="user-sig-preview"></strong></div>'+
+        field('Login','login',u.login)+
+        field(id?'Nova senha (opcional)':'Senha','password','','password','minlength="8" maxlength="256" autocomplete="new-password" '+(id?'':'required'))+
+        select('Perfil de acesso','role',roles,u.role)+
+        check('active',u.active??true,'Ativo'),id)
+      const form=$('dialog form[data-form="user"]')
+      form.elements.name.oninput=updateUserSigPreview
+      form.elements.jobTitle.oninput=updateUserSigPreview
+      updateUserSigPreview()
+      return
     }
   }
   const question={disconnect:'Desconectar o WhatsApp da equipe?',close:'Encerrar atendimento?',deleteShortcut:'Excluir este atalho?'}[cmd]
@@ -841,8 +1358,9 @@ async function click(cmd,id){
   await act({action:cmd,...(id?{id}:['claim','close','reopen'].includes(cmd)?{chatId:c.id}:{})})
 }
 document.addEventListener('click',e=>{
+  if(!e.target.closest('.msg-menu'))document.querySelectorAll('.msg-menu[open]').forEach(d=>d.removeAttribute('open'))
   const button=e.target.closest('button[data-do]')
-  if(button)click(button.dataset.do,button.dataset.id).catch(e=>notice(e.message))
+  if(button)click(button.dataset.do,button.dataset.id,button).catch(e=>notice(e.message))
 })
 document.addEventListener('submit',async e=>{
   const form=e.target,action=form.dataset.form
@@ -875,10 +1393,21 @@ document.addEventListener('submit',async e=>{
     body={action,settings:payload}
   }
   if(action==='shortcut')body={action,shortcut:{...values,key:values.key.trim().replace(/^\//,'')}}
-  if(action==='user')body.active=!!values.active
+  if(action==='user'){
+    const cleanName=String(values.name||'').trim()
+    const cleanJob=String(values.jobTitle||'').trim()
+    if(/[\r\n*]/.test(cleanName+cleanJob)){
+      notice('Nome completo e função não podem conter asterisco (*) ou quebras de linha.')
+      return
+    }
+    body.name=cleanName
+    body.jobTitle=cleanJob
+    body.active=!!values.active
+  }
   if(action==='start')body.phone=values.phone.replace(/\D/g,'')
   if(action==='compose')body={action:mode,chatId,text:values.text}
   if(action==='transfer')body={action,chatId:id,sector:values.sector,ownerId:values.ownerId||null}
+  if(action==='editMessage')body={action,chatId,messageId:id,text:values.text}
   if(action==='edit'){
     const target=state?.chats.find(x=>x.id===id)||chat()
     body.chatId=id
@@ -894,8 +1423,13 @@ document.addEventListener('submit',async e=>{
       suggest()
       $('#history').scrollTop=$('#history').scrollHeight
       form.elements.text.focus()
+    }else if(action==='editMessage'){
+      notice('Solicitação de edição enviada ao WhatsApp')
     }else if(action!=='login')notice('Alterações salvas')
-  }catch(err){notice(err.message)}
+  }catch(err){
+    if(action==='editMessage')notice(err.message||'Falha ao solicitar edição. Não há confirmação de entrega.')
+    else notice(err.message)
+  }
 })
 window.addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 window.addEventListener('pagehide',lock)
