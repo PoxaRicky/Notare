@@ -232,9 +232,19 @@ html.nt-motion-hidden .prio-pill.urgent::before {
 }
 
 .handover-banner:not([hidden]),
+.admin-privacy-banner:not([hidden]),
+.wa-sync-inner,
 .thread-search:not([hidden]) {
   transform-origin: top center;
   animation: nt-bar-down 180ms var(--nt-ease);
+}
+
+.date-divider span {
+  animation: nt-bar-down 165ms var(--nt-ease);
+}
+
+.private-card {
+  animation: nt-dialog-in 210ms var(--nt-ease-pop);
 }
 
 .reply-bar:not([hidden]),
@@ -247,9 +257,60 @@ html.nt-motion-hidden .prio-pill.urgent::before {
   animation: nt-bar-up 175ms var(--nt-ease);
 }
 
-.slash-menu:not([hidden]) {
+.slash-menu:not([hidden]),
+.emoji-popover:not([hidden]) {
   transform-origin: bottom left;
   animation: nt-popover-up 170ms var(--nt-ease-pop);
+}
+
+.drop-overlay:not([hidden]) {
+  animation: nt-backdrop-in 150ms var(--nt-ease);
+}
+
+.drop-overlay:not([hidden]) .drop-overlay-card {
+  animation: nt-dialog-in 185ms var(--nt-ease-pop);
+}
+
+.lightbox:not([hidden]) {
+  animation: nt-backdrop-in 175ms var(--nt-ease);
+}
+
+.lightbox:not([hidden]) .lightbox-card {
+  animation: nt-dialog-in 195ms var(--nt-ease-pop);
+}
+
+.scroll-bottom-btn {
+  transition:
+    opacity var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-mid) var(--nt-ease-pop),
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    box-shadow var(--nt-dur-fast) var(--nt-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .scroll-bottom-btn.visible:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.ghost-toggle {
+  transition:
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
+    color var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease-spring);
+}
+
+.ghost-track {
+  transition: background-color var(--nt-dur-fast) var(--nt-ease);
+}
+
+.ghost-thumb {
+  transition: transform var(--nt-dur-fast) var(--nt-ease-spring);
+}
+
+.ghost-pill {
+  animation: nt-bar-up 160ms var(--nt-ease);
 }
 
 @keyframes nt-quote-flash {
@@ -525,7 +586,8 @@ dialog[open]::backdrop {
   animation: nt-dialog-in var(--nt-dur-mid) var(--nt-ease-pop);
 }
 
-.msg-menu-list {
+.msg-menu-list,
+.header-more-list {
   transform-origin: top right;
 }
 
@@ -533,7 +595,8 @@ dialog[open]::backdrop {
   transform-origin: bottom right;
 }
 
-.msg-menu[open] .msg-menu-list {
+.msg-menu[open] .msg-menu-list,
+.header-more[open] .header-more-list {
   animation: nt-menu-in 165ms var(--nt-ease-pop);
 }
 
@@ -708,6 +771,18 @@ button:disabled,
   .archive-pane,
   .archive-contact,
   .msg-menu-list,
+  .header-more-list,
+  .date-divider span,
+  .ghost-toggle,
+  .ghost-pill,
+  .priv-pill,
+  .unsigned-pill,
+  .admin-privacy-banner,
+  .private-card,
+  .wa-sync-inner,
+  .emoji-popover,
+  .scroll-bottom-btn,
+  .lightbox-card,
   .quick-search-btn,
   .proto-chip,
   .svc-pill,

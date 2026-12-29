@@ -27,7 +27,7 @@
   const AMBIENT_SEL = '.nt-dash-head, .nt-rank-stage, .brand-lockup, .status-dot.available, .prio-pill.urgent';
   /* INVARIANTE DE TESTES: nunca incluir .nav-count, .nav-badge, .waiting-count nem filtros/badges de fila */
   const COUNTER_SEL = '.nt-pulse-val, .kpi-value, [data-nt-counter]';
-  const BADGE_SEL = '.nav-count, .pend-pill, .nt-me-pill, .nav-badge, .waiting-count, .prio-pill, .avail-pill';
+  const BADGE_SEL = '.nav-count, .pend-pill, .nt-me-pill, .nav-badge, .waiting-count, .prio-pill, .avail-pill, .priv-pill, .unsigned-pill';
   const BAR_SEL = '.nt-sector-fill, .nt-sec-fill';
   const PODIUM_SEL = '.nt-podium-block';
   const CARD_SEL = '.nt-dash-card, .nt-sup-card, .nt-rank-row, .team-entry, .cfg-card, .nt-pulse-card, .nt-pulse-item, .nt-panel, .nt-rank-card, .entry, .kpi-card, .page-view .card';

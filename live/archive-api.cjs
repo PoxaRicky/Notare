@@ -3,13 +3,17 @@
 function requireValue(ok,codeHTTP=400,message='Parâmetros do histórico inválidos'){
   if(!ok)throw Object.assign(new Error(message),{codeHTTP})
 }
-function createArchiveApi({db,archive,channel,visible,userSectors=u=>u.role,audit,broadcast}){
-  const lookup=db.prepare('SELECT id,sector FROM chats WHERE phone=?')
+function createArchiveApi({db,archive,channel,visible,requireChat,isSyncing=()=>false,userSectors=u=>u.role,audit,broadcast}){
+  const lookup=db.prepare('SELECT * FROM chats WHERE phone=?')
   const survey=db.prepare('SELECT 1 FROM survey_inputs WHERE external=?')
   function access(u,phone){
     requireValue(typeof phone==='string' && /^[1-9]\d{6,14}$/.test(phone))
     const chat=lookup.get(phone)
-    requireValue(u?.role==='admin'||(chat&&visible(u,chat)),403,'Sem acesso a esta conversa')
+    if(u?.role!=='admin'){
+      requireValue(chat,403,'Sem permissão')
+      if(requireChat)requireChat(u,chat)
+      else requireValue(visible(u,chat),403,'Sem permissão')
+    }
     return chat
   }
   async function get(u,p,params,res,json){
@@ -18,12 +22,12 @@ function createArchiveApi({db,archive,channel,visible,userSectors=u=>u.role,audi
     if(p==='/api/whatsapp'){
       const offset=Number(params.get('offset')||0)
       requireValue(Number.isSafeInteger(offset)&&offset>=0)
-      const {contacts,more}=archive.list(q,offset,50,u.role==='admin'?null:userSectors(u))
+      const {contacts,more}=archive.list(q,offset,50,u.role==='admin'?null:userSectors(u),u.role==='admin'?null:u.id)
       // Não envie campos extras do arquivo nem referências privadas do transporte.
       return json(200,{contacts:contacts.map(({phone,name,lastAt,preview})=>{
         const chat=access(u,phone)
         return {phone,name,chatId:chat?.id||null,lastAt,preview}
-      }),more:!!more})
+      }),more:!!more,syncing:!!isSyncing()})
     }
     if(p==='/api/history'){
       const phone=params.get('phone')

@@ -31,7 +31,47 @@ const svgPaths = {
   more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   up:'<path d="m18 15-6-6-6 6"/>',
   down:'<path d="m6 9 6 6 6-6"/>',
-  reply:'<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'
+  reply:'<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+  lock:'<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  smile:'<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+  moreVert:'<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
+  arrowDown:'<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+  refresh:'<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
+}
+const EMOJI_LIST=['😊','👋','🙏','👍','✅','📄','📋','✍️','📌','📅','⏰','📞','📍','🔒','💼','🏛️','🤝','👏','✨','ℹ️','⚠️','❗','❓','📎','📷','🎙️','📁','🔍','✔️','❤️','😁','👌']
+const dayKeyFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bahia',year:'numeric',month:'2-digit',day:'2-digit'})
+const timeOnlyFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',hour:'2-digit',minute:'2-digit'})
+const fullDayFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',day:'numeric',month:'long',year:'numeric'})
+function dayKeyOf(ts){
+  const n=Number(ts)
+  if(!Number.isFinite(n)||n<=0)return ''
+  try{return dayKeyFmt.format(new Date(n))}catch{return ''}
+}
+function formatDayLabel(ts){
+  const key=dayKeyOf(ts)
+  if(!key)return ''
+  const now=Date.now()
+  if(key===dayKeyOf(now))return 'Hoje'
+  if(key===dayKeyOf(now-86400000))return 'Ontem'
+  try{return fullDayFmt.format(new Date(Number(ts)))}catch{return date(ts)}
+}
+function formatTimeOnly(ts){
+  const n=Number(ts)
+  if(!Number.isFinite(n)||n<=0)return '—'
+  try{return timeOnlyFmt.format(new Date(n))}catch{return date(ts)}
+}
+function receiptSvg(status){
+  const label=receipts[status]||''
+  if(!label)return ''
+  if(status==='pending')return `<span class="rcpt rcpt-pending" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span>`
+  if(status==='failed')return `<span class="rcpt rcpt-failed" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>`
+  if(status==='sent')return `<span class="rcpt rcpt-sent" title="${esc(label)}" aria-label="${esc(label)}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>`
+  if(status==='delivered'||status==='read'||status==='played'){
+    const cls=status==='delivered'?'rcpt-delivered':'rcpt-read'
+    return `<span class="rcpt ${cls}" title="${esc(label)}" aria-label="${esc(label)}"><svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 6 7 17 2 12"/><polyline points="22 10 12.5 19.5 10.5 17.5"/></svg></span>`
+  }
+  return ''
 }
 const iconSvg = (name, size = 18) => `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgPaths[name]||''}</svg>`
 const btn = (cmd,label,id='',cls='',extra='') => `<button type="button" class="${cls}" data-do="${cmd}" data-id="${esc(id)}" ${extra}>${label}</button>`
@@ -52,6 +92,14 @@ let qSector='',qService='',qPriority='',qSort='recent'
 let replyTarget=null
 let threadSearchOpen=false,threadSearchQuery='',threadMatchIdx=0
 let slashOpen=false,slashIndex=0
+let ghostMode=false
+let emojiOpenScope=''
+let privateChatView=null
+let waContactView=null
+let waStore={contacts:[],more:false,loading:false,loaded:false,syncing:false,error:'',supported:true,lastSyncAt:null,token:0}
+let waSearchStore={query:'',contacts:[],loading:false,token:0}
+const inlineHistoryCache=new Map()
+let dropDepth=0
 let toolsMod=null,toolsModPromise=null
 let night=false
 try{night=localStorage.getItem('notare.theme')==='night'}catch{}
@@ -143,9 +191,45 @@ function identityOf(name,jobTitle){
   const j=String(jobTitle||'').trim()
   return j?`${n} - ${j}`:n
 }
+function effectiveSignature(u){
+  const custom=String(u?.signature||'').trim()
+  return custom||identityOf(u?.name,u?.jobTitle)
+}
 function signatureOf(u){
-  const id=identityOf(u?.name,u?.jobTitle)
+  const id=effectiveSignature(u)
   return id?id+':':''
+}
+function ghostStripHtml(sig,suffix=''){
+  const label=ghostMode
+    ? '<span class="ghost-pill">Modo fantasma · envia sem assinatura</span>'
+    : `Assinatura: <strong>${esc(sig)}</strong>${suffix}`
+  return `<div class="compose-sign-row"><small class="compose-sign">${label}</small><button type="button" class="ghost-toggle${ghostMode?' is-ghost':''}" role="switch" aria-checked="${!ghostMode}" data-do="toggleGhost" title="${ghostMode?'Ativar assinatura automática nas mensagens':'Ativar modo fantasma (enviar sem assinatura)'}"><span class="ghost-track" aria-hidden="true"><span class="ghost-thumb"></span></span><span class="ghost-label">${ghostMode?'Modo fantasma':'Assinatura'}</span></button></div>`
+}
+function emojiPopoverHtml(scope){
+  if(emojiOpenScope!==scope)return ''
+  return `<div class="emoji-popover" role="dialog" aria-label="Emojis rápidos"><div class="emoji-grid">${EMOJI_LIST.map(em=>`<button type="button" class="emoji-btn" data-do="pickEmoji" data-id="${esc(scope)}" data-emoji="${esc(em)}" aria-label="Inserir emoji ${esc(em)}">${em}</button>`).join('')}</div></div>`
+}
+function autoGrowTextarea(ta){
+  if(!ta)return
+  ta.style.height='auto'
+  ta.style.height=Math.min(Math.max(ta.scrollHeight,44),132)+'px'
+}
+function isPrivateToOther(c){
+  if(!c)return false
+  if(c.privateToOther===true)return true
+  if(Array.isArray(state?.allActive)&&!admin()&&c.status==='open'&&((c.ownerId&&c.ownerId!==state?.me?.id)||(c.transferPending&&c.pendingOwnerId&&c.pendingOwnerId!==state?.me?.id)))return true
+  return false
+}
+function allActiveSource(){
+  if(Array.isArray(state?.allActive))return state.allActive
+  return (state?.chats||[]).filter(c=>c.status==='open').map(c=>({
+    id:c.id,phone:c.phone,name:c.name,sector:c.sector,
+    ownerId:c.ownerId||null,ownerName:c.ownerId?user(c.ownerId):null,
+    pendingOwnerId:c.pendingOwnerId||null,pendingOwnerName:c.pendingOwnerId?user(c.pendingOwnerId):null,
+    transferPending:!!c.transferPending,service:c.service||'',priority:c.priority||'normal',
+    protocol:c.protocol||'',updatedAt:c.updatedAt||0,waitingSince:chatWaitingSince(c),
+    awaitingReply:isChatAwaiting(c),privateToOther:isPrivateToOther(c),canOpen:!isPrivateToOther(c)||admin()
+  }))
 }
 function clearPhotos(){
   photoSession++
@@ -344,7 +428,7 @@ function renderComposerBars(){
       archAttach.innerHTML=`<div class="attach-chip"><span>${iconSvg('paperclip')} ${esc(archivePendingFile.name)}${formatSize(archivePendingFile.size)}</span>${btn('clearAttach','Remover','archive')}</div>`
     }else archAttach.innerHTML=''
   }
-  const mainTa=$('#compose textarea')
+  const mainTa=$('#compose textarea')||$('#wa-compose textarea')
   if(mainTa)mainTa.required=!pendingFile
   const archTa=$('#archive-compose textarea')
   if(archTa)archTa.required=!archivePendingFile
@@ -404,7 +488,7 @@ async function startRecording(scope){
   mr.start(250)
   renderComposerBars()
 }
-async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false,replyToId=''}){
+async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false,replyToId='',unsigned=ghostMode}){
   if(busy)throw Error('Aguarde a operação em andamento')
   if(!file||!file.size)throw Error('Selecione um arquivo válido')
   if(file.size>10485760)throw Error('Arquivo acima do limite de 10 MiB')
@@ -417,6 +501,7 @@ async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=f
     if(caption)headers['X-Caption']=encodeURIComponent(caption)
     if(ptt)headers['X-Ptt']='1'
     if(cid&&replyToId)headers['X-Reply-To']=replyToId
+    if(unsigned)headers['X-Unsigned']='1'
     const res=await fetch('/api/send-media?'+params.toString(),{method:'POST',headers,body:file})
     if(res.status===401)lock()
     const data=await res.json()
@@ -463,6 +548,15 @@ function lock(){
   threadMatchIdx=0
   slashOpen=false
   slashIndex=0
+  ghostMode=false
+  emojiOpenScope=''
+  privateChatView=null
+  waContactView=null
+  waStore={contacts:[],more:false,loading:false,loaded:false,syncing:false,error:'',supported:true,lastSyncAt:null,token:waStore.token+1}
+  waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+  inlineHistoryCache.clear()
+  dropDepth=0
+  closeLightbox()
   qSector='';qService='';qPriority='';qSort='recent'
   drafts.clear()
   stopRecording(true)
@@ -490,7 +584,10 @@ function lock(){
   $('#credentials').reset()
   for(const q of ['header','footer','#list','#history','#page','#profile','nav','#connection','#filters']) $(q).replaceChildren()
   $('#q-subfilters')?.remove()
+  $('#wa-sync-bar')?.remove()
   $('#thread-banners')?.remove()
+  $('#scroll-bottom-btn')?.remove()
+  $('#drop-overlay')?.remove()
   delete $('nav').dataset.key
   delete $('#profile').dataset.key
   $('#page').classList.remove('tools-page','ranking-page')
@@ -525,8 +622,234 @@ async function fetchArchiveContacts(q='',offset=0){
   if(res.status===401){lock();throw Error('Sessão expirada')}
   let data=null
   try{data=await res.json()}catch{}
-  if(!res.ok || data?.error) throw Error(data?.error || (res.status===404?'Acervo do WhatsApp indisponível nesta versão do servidor':'Não foi possível carregar o acervo'))
-  return {contacts:Array.isArray(data?.contacts)?data.contacts:[],more:!!data?.more}
+  if(!res.ok || data?.error){
+    const err=Error(data?.error || (res.status===404?'Acervo do WhatsApp indisponível nesta versão do servidor':'Não foi possível carregar o acervo'))
+    err.status=res.status
+    throw err
+  }
+  return {contacts:Array.isArray(data?.contacts)?data.contacts:[],more:!!data?.more,syncing:!!data?.syncing}
+}
+async function loadWaContacts(more=false){
+  if(!state||!hasArchiveContract(state)||!waStore.supported)return
+  if(waStore.loading&&more)return
+  const tok=++waStore.token
+  const offset=more?waStore.contacts.length:0
+  waStore.loading=true
+  waStore.error=''
+  if(view==='desk'&&filter==='whatsapp')queue()
+  try{
+    const data=await fetchArchiveContacts('',offset)
+    if(!state||waStore.token!==tok)return
+    if(more){
+      const seen=new Set(waStore.contacts.map(x=>x.phone))
+      waStore.contacts=[...waStore.contacts,...data.contacts.filter(x=>!seen.has(x.phone))]
+    }else{
+      waStore.contacts=data.contacts
+    }
+    waStore.more=data.more
+    waStore.syncing=data.syncing
+    waStore.loaded=true
+    waStore.loading=false
+    waStore.lastSyncAt=state.wa?.lastSyncAt??waStore.lastSyncAt
+    if(view==='desk')queue()
+  }catch(e){
+    if(waStore.token!==tok)return
+    waStore.loading=false
+    if(e?.status===404){waStore.supported=false;waStore.loaded=true;return}
+    waStore.error=e?.message||''
+    if(view==='desk'&&filter==='whatsapp')queue()
+  }
+}
+async function loadWaSearch(q){
+  const clean=String(q||'').trim()
+  if(!state||!clean||!hasArchiveContract(state)||!waStore.supported){
+    waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+    return
+  }
+  const tok=++waSearchStore.token
+  waSearchStore.query=clean
+  waSearchStore.loading=true
+  try{
+    const data=await fetchArchiveContacts(clean,0)
+    if(!state||waSearchStore.token!==tok||$('#query')?.value.trim()!==clean)return
+    waSearchStore.contacts=data.contacts
+    waSearchStore.loading=false
+    if(view==='desk')queue()
+  }catch(e){
+    if(waSearchStore.token!==tok)return
+    waSearchStore.loading=false
+    if(e?.status===404)waStore.supported=false
+    waSearchStore.contacts=[]
+  }
+}
+async function loadInlineHistory(cid,older=false,{silent=true}={}){
+  if(!state||!cid||!waStore.supported)return
+  const c=state.chats.find(x=>x.id===cid)
+  if(!c||!hasHistoryContract(c))return
+  let entry=inlineHistoryCache.get(cid)
+  if(!entry){
+    entry={messages:[],nextBefore:null,loading:false,loaded:false,error:'',status:'',requesting:false,recoveringId:null,lastSyncAt:null,token:0}
+    inlineHistoryCache.set(cid,entry)
+  }
+  const before=older?entry.nextBefore:''
+  if(older&&!before)return
+  const tok=++entry.token
+  entry.loading=true
+  if(!silent)entry.error=''
+  if(view==='desk'&&chatId===cid)renderInlineHistoryTopBar(c,entry)
+  try{
+    const data=await fetchHistoryPage({chatId:cid,before})
+    if(!state||inlineHistoryCache.get(cid)?.token!==tok)return
+    entry.messages=older?[...entry.messages,...data.messages]:data.messages
+    entry.nextBefore=data.nextBefore
+    entry.loaded=true
+    entry.loading=false
+    entry.error=''
+    entry.lastSyncAt=state.wa?.lastSyncAt??null
+    if(view==='desk'&&chatId===cid)thread({preserveScroll:older})
+  }catch(e){
+    if(inlineHistoryCache.get(cid)?.token!==tok)return
+    entry.loading=false
+    if(e?.status===404||/indisponível/i.test(e?.message||'')){
+      entry.loaded=true
+      return
+    }
+    if(!silent)entry.error=e?.message||'Não foi possível carregar o histórico'
+    if(view==='desk'&&chatId===cid)renderInlineHistoryTopBar(c,entry)
+  }
+}
+async function loadWaContactMessages(older=false){
+  if(!state||!waContactView)return
+  const target=waContactView
+  const tok=++target.token
+  const before=older?target.nextBefore:''
+  if(older&&!before)return
+  target.loading=true
+  target.error=''
+  thread()
+  try{
+    const data=await fetchHistoryPage({phone:target.phone,before,q:target.q||''})
+    if(!state||!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
+    const clean=data.messages.filter(m=>m.direction!=='note')
+    target.messages=older?[...target.messages,...clean]:clean
+    target.nextBefore=data.nextBefore
+    target.loaded=true
+    target.loading=false
+    thread({preserveScroll:older})
+  }catch(e){
+    if(!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
+    target.loading=false
+    target.error=e?.message||'Não foi possível carregar as mensagens do WhatsApp'
+    thread()
+  }
+}
+function openWaContact(phone,fallbackName=''){
+  if(!state||!phone)return
+  const linked=state.chats.find(c=>c.phone===phone)
+  if(linked&&(!isPrivateToOther(linked)||admin())){
+    openChat(linked.id)
+    return
+  }
+  const activeItem=allActiveSource().find(x=>x.phone===phone)
+  if(activeItem&&!activeItem.canOpen&&!admin()){
+    chatId=null
+    waContactView=null
+    privateChatView=activeItem
+    navigate('desk')
+    return
+  }
+  const known=[...waStore.contacts,...waSearchStore.contacts].find(x=>x.phone===phone)
+  chatId=null
+  privateChatView=null
+  pendingFile=null
+  replyTarget=null
+  emojiOpenScope=''
+  threadSearchOpen=false
+  threadSearchQuery=''
+  threadMatchIdx=0
+  waContactView={
+    phone,
+    name:known?.name||fallbackName||phone,
+    chatId:known?.chatId||null,
+    messages:[],
+    nextBefore:null,
+    loading:true,
+    loaded:false,
+    error:'',
+    status:'',
+    requesting:false,
+    recoveringId:null,
+    q:'',
+    token:0
+  }
+  navigate('desk')
+  void loadWaContactMessages(false)
+}
+function ensureLightbox(){
+  let box=$('#lightbox')
+  if(!box){
+    box=document.createElement('div')
+    box.id='lightbox'
+    box.className='lightbox'
+    box.hidden=true
+    box.setAttribute('role','dialog')
+    box.setAttribute('aria-modal','true')
+    box.setAttribute('aria-label','Visualização de imagem')
+    box.innerHTML=`<div class="lightbox-card"><div class="lightbox-head"><strong id="lightbox-name"></strong><div class="row"><a id="lightbox-dl" class="ghost-sm lightbox-dl" download>${iconSvg('download',15)} Baixar</a><button type="button" class="ghost-sm" data-do="closeLightbox" aria-label="Fechar imagem">×</button></div></div><div class="lightbox-body"><img id="lightbox-img" alt=""></div></div>`
+    document.body.append(box)
+  }
+  return box
+}
+function openLightbox(src,name='imagem'){
+  if(!src)return
+  const box=ensureLightbox()
+  const img=box.querySelector('#lightbox-img')
+  const title=box.querySelector('#lightbox-name')
+  const dl=box.querySelector('#lightbox-dl')
+  img.src=src
+  img.alt=name
+  title.textContent=name||'Imagem'
+  dl.href=src
+  dl.setAttribute('download',name||'imagem')
+  box.hidden=false
+  box.querySelector('[data-do="closeLightbox"]')?.focus()
+}
+function closeLightbox(){
+  const box=$('#lightbox')
+  if(box&&!box.hidden){
+    box.hidden=true
+    const img=box.querySelector('#lightbox-img')
+    if(img)img.removeAttribute('src')
+  }
+}
+function ensureThreadOverlays(){
+  const th=$('#thread')
+  if(!th)return
+  if(!$('#scroll-bottom-btn')){
+    const fab=document.createElement('button')
+    fab.type='button'
+    fab.id='scroll-bottom-btn'
+    fab.className='scroll-bottom-btn'
+    fab.dataset.do='scrollBottom'
+    fab.setAttribute('aria-label','Ir para a última mensagem')
+    fab.title='Ir para a última mensagem'
+    fab.innerHTML=iconSvg('arrowDown',18)
+    th.append(fab)
+  }
+  if(!$('#drop-overlay')){
+    const ov=document.createElement('div')
+    ov.id='drop-overlay'
+    ov.className='drop-overlay'
+    ov.hidden=true
+    ov.innerHTML=`<div class="drop-overlay-card">${iconSvg('paperclip',26)}<strong>Solte o arquivo para anexar (até 10 MiB)</strong></div>`
+    th.append(ov)
+  }
+}
+function updateScrollBottomBtn(){
+  const log=$('#history'),fab=$('#scroll-bottom-btn')
+  if(!log||!fab)return
+  const show=(!!chatId||!!waContactView)&&log.scrollHeight-log.clientHeight-log.scrollTop>180
+  fab.classList.toggle('visible',show)
 }
 function ping(text){
   if(!alerts)return
@@ -543,6 +866,7 @@ function ping(text){
 function receive(data,external=false){
   if(!data.me)return lock()
   if(state && state.me.id!==data.me.id) lock()
+  const prevWaStatus=state?.wa?.status||null
   if(state){
     const old=new Map(state.chats.map(c=>[c.id,c]))
     if(state.wa.status==='online' && data.wa.status!=='online'){
@@ -551,7 +875,7 @@ function receive(data,external=false){
     }
     if(external){
       for(const c of data.chats){
-        if(c.status!=='open')continue
+        if(c.status!=='open'||isPrivateToOther(c))continue
         const prev=old.get(c.id)
         if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
           ping('Novo atendimento ou mensagem pendente')
@@ -578,13 +902,29 @@ function receive(data,external=false){
   $('#login').hidden=true
   $('#shell').hidden=false
   if(chatId && !chat()){
+    const claimedItem=Array.isArray(data.allActive)?data.allActive.find(x=>x.id===chatId):null
+    if(claimedItem && !admin()){
+      privateChatView=claimedItem
+    }
     chatId=null
     pendingFile=null
+    replyTarget=null
+    emojiOpenScope=''
     if(recorder?.scope==='main')stopRecording(true)
     closeHistory()
     if(!archiveModal){
       dialog.classList.remove('wide','archive-dialog')
       dialog.close()
+    }
+  }
+  if(privateChatView){
+    const nowAccessible=state.chats.find(c=>c.id===privateChatView.id)
+    if(nowAccessible && (!isPrivateToOther(nowAccessible)||admin())){
+      chatId=nowAccessible.id
+      privateChatView=null
+    }else if(Array.isArray(state.allActive)){
+      const updated=state.allActive.find(x=>x.id===privateChatView.id)
+      privateChatView=updated||null
     }
   }
   if(historyModal && (!state.chats.some(c=>c.id===historyModal.chatId) || !hasHistoryContract(state.chats.find(c=>c.id===historyModal.chatId)))){
@@ -596,6 +936,16 @@ function receive(data,external=false){
     closeArchive()
     dialog.classList.remove('wide','archive-dialog')
     dialog.close()
+  }
+  if(hasArchiveContract(state) && waStore.supported){
+    const waJustOnline=state.wa?.status==='online' && prevWaStatus!==null && prevWaStatus!=='online'
+    const syncChanged=!!state.wa?.lastSyncAt && state.wa.lastSyncAt!==waStore.lastSyncAt
+    if((!waStore.loaded && !waStore.loading) || waJustOnline || syncChanged){
+      void loadWaContacts(false)
+    }
+    if(syncChanged && chatId && inlineHistoryCache.has(chatId)){
+      void loadInlineHistory(chatId,false,{silent:true})
+    }
   }
   render(editing)
   if(historyModal && dialog.open) renderHistoryBody('keep')
@@ -621,7 +971,12 @@ async function refresh(){
 }
 async function search(){
   const q=$('#query').value.trim(),v=version
-  if(!state || !q){results=null;return}
+  if(!state || !q){
+    results=null
+    waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+    return
+  }
+  void loadWaSearch(q)
   try{
     const data=await request(null,q)
     if(v===version && q===$('#query').value.trim()){
@@ -633,8 +988,13 @@ async function search(){
 $('#query').oninput=()=>{
   clearTimeout(searchTimer)
   results=null
-  if(!$('#query').value.trim())queue()
-  else searchTimer=setTimeout(search,260)
+  const q=$('#query').value.trim()
+  if(!q){
+    waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+    queue()
+  }else{
+    searchTimer=setTimeout(search,260)
+  }
 }
 async function act(body){
   if(busy)throw Error('Aguarde a operação em andamento')
@@ -642,9 +1002,15 @@ async function act(body){
   try{
     const data=await request(body)
     if(body.action==='logout'){lock();return data}
-    if(body.action==='start'){
-      chatId=data.chats.find(c=>c.phone===body.phone)?.id
-      mode='send';filter='open';results=null;$('#query').value=''
+    if(body.action==='start'||body.action==='openWhatsapp'){
+      const found=data.chats.find(c=>c.phone===body.phone)
+      if(found){
+        chatId=found.id
+        privateChatView=null
+        waContactView=null
+        mode='send';filter='open';results=null;$('#query').value=''
+        waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+      }
     }
     if(body.action==='login'){$('#credentials').reset();view='dashboard'}
     receive(data)
@@ -661,6 +1027,7 @@ function openChat(id){
     if(chatId&&curTa)drafts.set(chatId+':'+mode,curTa.value)
     pendingFile=null
     replyTarget=null
+    emojiOpenScope=''
     threadSearchOpen=false
     threadSearchQuery=''
     threadMatchIdx=0
@@ -670,6 +1037,8 @@ function openChat(id){
     mode='send'
     if(historyModal && historyModal.chatId!==id)closeHistory()
   }
+  privateChatView=null
+  waContactView=null
   chatId=id
   if(id){
     const target=state?.chats.find(c=>c.id===id)
@@ -696,7 +1065,7 @@ function deskPendingCount(st){
   if(!Array.isArray(st?.chats))return 0
   let count=0
   for(const c of st.chats){
-    if(c.status!=='open')continue
+    if(c.status!=='open'||isPrivateToOther(c))continue
     if(!c.ownerId){count++;continue}
     const msgs=(c.messages||[])
       .filter(m=>m.direction==='in'||(m.direction==='out'&&m.userId&&!['failed','error','pending'].includes(m.status)))
@@ -723,7 +1092,7 @@ function applyToolsRender(mod){
   mod.render(page,{
     state,act,openChat,navigate,view,chatId,
     openDesk:(nextFilter='open')=>{
-      filter=['open','waiting','unanswered','mine','closed'].includes(nextFilter)?nextFilter:'open'
+      filter=['open','waiting','unanswered','mine','whatsapp','all_active','closed'].includes(nextFilter)?nextFilter:'open'
       navigate('desk')
     },
     openNew:()=>{click('start').catch(e=>notice(e.message))},
@@ -763,7 +1132,7 @@ function render(editing=false){
     if(!admin() && ['audit','config'].includes(id))return ''
     if(id==='ranking' && !hasRankingContract(state))return ''
     const badge=id==='desk'&&pending>0?`<span class="nav-count" aria-label="${pending} pendentes">${pending>99?'99+':pending}</span>`:''
-    return btn('view',`${iconSvg(id)}<span class="nav-label">${label}</span>${badge}`,id,'',pressed(id===view))
+    return btn('view',`${iconSvg(id)}<span class="nav-label">${label}</span>${badge}`,id,'',pressed(id===view)+` title="${esc(label)}"`)
   }).join('')
   if($('nav').dataset.key!==navHtml){$('nav').innerHTML=navHtml;$('nav').dataset.key=navHtml}
   const curAvail=['available','pause','lunch'].includes(state.me.availability)?state.me.availability:'available'
@@ -816,6 +1185,29 @@ function waitBadge(c){
   if(c.ownerId)return '<span class="wait-pill calm">Aguardando cliente</span>'
   return ''
 }
+function ensureWaSyncBar(){
+  let bar=$('#wa-sync-bar')
+  if(!bar){
+    bar=document.createElement('div')
+    bar.id='wa-sync-bar'
+    bar.className='wa-sync-bar'
+    $('#query')?.after(bar)
+  }
+  const syncing=!!(state?.wa?.syncing||waStore.syncing)
+  const offline=state?.wa?.status==='offline'
+  let html=''
+  if(syncing){
+    const count=Number(state?.wa?.syncedChats||0)
+    html=`<div class="wa-sync-inner is-syncing" role="status"><span class="wa-spinner" aria-hidden="true"></span><span>Sincronizando conversas do WhatsApp…${count>0?` (${count})`:''}</span></div>`
+  }else if(offline){
+    html=`<div class="wa-sync-inner is-offline" role="status"><span>WhatsApp desconectado</span>${admin()?btn('goConfigConnect','Conectar','','ghost-sm primary'):''}</div>`
+  }
+  if(bar.dataset.key!==html){
+    bar.innerHTML=html
+    bar.dataset.key=html
+    bar.hidden=!html
+  }
+}
 function ensureSubfilters(){
   let box=$('#q-subfilters')
   if(!box){
@@ -824,10 +1216,17 @@ function ensureSubfilters(){
     box.className='q-subfilters'
     $('#filters')?.after(box)
   }
+  if(filter==='whatsapp'){
+    box.hidden=true
+    return
+  }
+  box.hidden=false
   const sDict=sectorDict()
   if(qSector&&!(qSector in sDict))qSector=''
   const showSector=admin()||userSectorIds(state.me).length>1
-  const services=[...new Set(state.chats.map(c=>String(c.service||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'))
+  const allServices=new Set(state.chats.map(c=>String(c.service||'').trim()).filter(Boolean))
+  if(Array.isArray(state.allActive))for(const a of state.allActive)if(String(a.service||'').trim())allServices.add(String(a.service).trim())
+  const services=[...allServices].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   if(qService&&!services.includes(qService))qService=''
   const sectorHtml=showSector?`<select id="q-sector" aria-label="Filtrar por setor">${options({'':'Setor',...sDict},qSector)}</select>`:''
   const serviceHtml=`<select id="q-service" aria-label="Filtrar por assunto">${options({'':'Assunto',...Object.fromEntries(services.map(s=>[s,s]))},qService)}</select>`
@@ -839,9 +1238,28 @@ function ensureSubfilters(){
     box.dataset.key=nextHtml
   }
 }
+function waContactRowHtml(wc){
+  const linked=state?.chats.find(x=>(wc.chatId&&x.id===wc.chatId)||x.phone===wc.phone)||null
+  const isSelected=(linked&&linked.id===chatId)||(!linked&&waContactView?.phone===wc.phone)
+  const badge=linked||wc.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">WhatsApp</span>'
+  return `<button type="button" class="row wa-contact-row" data-do="openWaContact" data-id="${esc(wc.phone)}" data-name="${esc(wc.name||wc.phone)}" ${pressed(isSelected)}>
+    ${avatarHtml({id:linked?.id||'',name:wc.name,phone:wc.phone})}
+    <span class="summary"><strong>${esc(wc.name||wc.phone)}</strong>
+    <small class="mono">${esc(wc.phone)}${wc.lastAt?' · '+date(wc.lastAt):''}</small>
+    <span class="q-badges">${badge}</span>
+    <small>${esc(wc.preview||'')}</small></span>
+  </button>`
+}
 function queue(){
+  ensureWaSyncBar()
   ensureSubfilters()
-  const groups={open:'Abertas',waiting:'Fila',unanswered:'Sem resposta',mine:'Minhas',closed:'Encerradas'}
+  const qVal=$('#query').value.trim().toLowerCase()
+  const groups={open:'Abertas',waiting:'Fila',unanswered:'Sem resposta',mine:'Minhas'}
+  if(hasArchiveContract(state))groups.whatsapp='WhatsApp'
+  groups.all_active='Todos atuais'
+  groups.closed='Encerradas'
+  if(!(filter in groups))filter='open'
+
   const base=state.chats.filter(c=>
     (!results||results.has(c.id))&&
     (!qSector||c.sector===qSector)&&
@@ -851,12 +1269,90 @@ function queue(){
   const list=id=>base.filter(c=>{
     if(id==='closed')return c.status==='closed'
     if(c.status!=='open')return false
+    if(isPrivateToOther(c))return false
     if(id==='open')return true
     if(id==='waiting')return !c.ownerId
     if(id==='unanswered')return isChatAwaiting(c)
     if(id==='mine')return c.ownerId===state.me.id||(c.transferPending&&c.pendingOwnerId===state.me.id)
     return true
   })
+  const activeFiltered=allActiveSource().filter(a=>{
+    if(qSector&&a.sector!==qSector)return false
+    if(qService&&String(a.service||'').trim()!==qService)return false
+    if(qPriority&&(a.priority||'normal')!==qPriority)return false
+    if(qVal){
+      const hay=[a.name,a.phone,a.service,a.protocol,a.ownerName,a.pendingOwnerName,sectorLabel(a.sector)].join(' ').toLowerCase()
+      const digits=qVal.replace(/\D/g,'')
+      if(!hay.includes(qVal)&&(!digits||!String(a.phone||'').replace(/\D/g,'').includes(digits)))return false
+    }
+    return true
+  })
+  const waContactsShown=qVal?waSearchStore.contacts:waStore.contacts
+
+  const countFor=id=>{
+    if(id==='whatsapp')return waContactsShown.length>0?' '+waContactsShown.length:''
+    if(id==='all_active')return ' '+activeFiltered.length
+    return ' '+list(id).length
+  }
+  $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+countFor(id),id,'',pressed(filter===id))).join('')
+
+  if(filter==='whatsapp'){
+    if(!waContactsShown.length){
+      $('#list').innerHTML=waStore.loading||waSearchStore.loading
+        ? empty('Carregando conversas do WhatsApp…')
+        : waStore.error
+          ? empty(esc(waStore.error))
+          : empty(qVal?'Nenhum contato do WhatsApp encontrado.':'Nenhuma conversa sincronizada do WhatsApp ainda.')
+    }else{
+      const moreHtml=!qVal&&waStore.more?btn('waMoreContacts',waStore.loading?'Carregando…':'Carregar mais','','wa-more-btn',waStore.loading?'disabled':''):''
+      $('#list').innerHTML=waContactsShown.map(waContactRowHtml).join('')+moreHtml
+      observeAvatars($('#list'))
+    }
+    return
+  }
+
+  if(filter==='all_active'){
+    const sorted=[...activeFiltered]
+    if(qSort==='wait'){
+      sorted.sort((a,b)=>{
+        const dp=priorityRank(a.priority)-priorityRank(b.priority)
+        if(dp!==0)return dp
+        const wa=a.waitingSince||null,wb=b.waitingSince||null
+        if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
+        if(wa!==null&&wb===null)return -1
+        if(wa===null&&wb!==null)return 1
+        return (b.updatedAt||0)-(a.updatedAt||0)
+      })
+    }else{
+      sorted.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
+    }
+    $('#list').innerHTML=sorted.map(a=>{
+      const isSelected=(a.id===chatId)||(privateChatView?.id===a.id)
+      const prio=priorityBadge(a)
+      const svc=typeof a.service==='string'&&a.service.trim()?`<span class="svc-pill">${esc(a.service.trim())}</span>`:''
+      let statusBadge=''
+      if(a.privateToOther)statusBadge=`<span class="priv-pill">${iconSvg('lock',11)} Com ${esc(a.ownerName||'outro atendente')}</span>`
+      else if(a.ownerId===state.me.id)statusBadge='<span class="status-pill on">Com você</span>'
+      else if(a.transferPending)statusBadge=`<span class="pend-pill${a.pendingOwnerId===state.me.id?' mine':''}">Aguardando aceite · ${esc(a.pendingOwnerName||'Fila')}</span>`
+      else statusBadge='<span class="tag-pill">Na fila</span>'
+      let waitHtml=''
+      if(a.awaitingReply&&a.waitingSince){
+        const diff=Math.max(0,Date.now()-a.waitingSince)
+        const sev=diff>=30*60000?' danger':diff>=15*60000?' warn':''
+        waitHtml=`<span class="wait-pill${sev}" data-wait-since="${a.waitingSince}">Aguardando · ${formatWaitDuration(diff)}</span>`
+      }
+      const badges=statusBadge+prio+waitHtml+svc
+      return `<button type="button" class="row active-item-row${a.privateToOther?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
+        ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,phone:a.phone})}
+        <span class="summary"><strong>${esc(a.name||a.phone)}</strong>
+        <small>${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}${a.updatedAt?' · '+date(a.updatedAt):''}</small>
+        <span class="q-badges">${badges}</span></span>
+      </button>`
+    }).join('')||empty('Nenhum atendimento ativo no momento.')
+    observeAvatars($('#list'))
+    return
+  }
+
   const shown=list(filter)
   if(qSort==='wait'){
     shown.sort((a,b)=>{
@@ -871,8 +1367,9 @@ function queue(){
   }else{
     shown.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
   }
-  $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+' '+list(id).length,id,'',pressed(filter===id))).join('')
-  $('#list').innerHTML=shown.map(c=>{
+  const shownPhones=new Set(shown.map(c=>c.phone))
+  const extraWa=qVal&&hasArchiveContract(state)?waSearchStore.contacts.filter(wc=>!shownPhones.has(wc.phone)):[]
+  const chatsHtml=shown.map(c=>{
     const m=c.messages.at(-1)
     const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
     const prio=priorityBadge(c)
@@ -884,7 +1381,11 @@ function queue(){
       <small>${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))} · ${date(c.updatedAt)}</small>
       ${badges?`<span class="q-badges">${badges}</span>`:''}
       <small>${typing(c)||esc(preview)}</small></span>`,c.id,'row',pressed(c.id===chatId))
-  }).join('')||empty('Nenhuma conversa nesta lista.')
+  }).join('')
+  const waExtraHtml=extraWa.length
+    ? `<div class="list-section-head">Contatos do WhatsApp</div>`+extraWa.map(waContactRowHtml).join('')
+    : ''
+  $('#list').innerHTML=(chatsHtml+waExtraHtml)||empty('Nenhuma conversa nesta lista.')
   observeAvatars($('#list'))
 }
 function typing(c){return state.wa.typing?.includes(c.phone)?'<span class="typing">Digitando…</span>':''}
@@ -1009,21 +1510,30 @@ function ensureThreadBanners(){
   if(!box){
     box=document.createElement('div')
     box.id='thread-banners'
-    box.innerHTML='<div id="handover-slot"></div><div id="thread-search-slot"></div>'
+    box.innerHTML='<div id="admin-privacy-slot"></div><div id="handover-slot"></div><div id="thread-search-slot"></div>'
     $('#history')?.before(box)
   }
   return box
 }
-function renderThreadBanners(c){
+function renderThreadBanners(c,isWaThread=false){
   const box=ensureThreadBanners()
+  const pSlot=box.querySelector('#admin-privacy-slot')
   const hSlot=box.querySelector('#handover-slot')
   const sSlot=box.querySelector('#thread-search-slot')
-  if(!c){
+  if(!c&&!isWaThread){
+    if(pSlot){pSlot.replaceChildren();delete pSlot.dataset.key}
     hSlot.replaceChildren();delete hSlot.dataset.key
     sSlot.replaceChildren()
     return
   }
-  const hHtml=c.status==='open'&&String(c.transferNote||'').trim()
+  if(pSlot){
+    const showAdminPriv=!!c&&admin()&&c.status==='open'&&(c.privateToOther===true||(Array.isArray(state?.allActive)&&!!c.ownerId&&c.ownerId!==state.me.id))
+    const pHtml=showAdminPriv
+      ? `<div class="admin-privacy-banner" role="status">${iconSvg('lock',14)}<span>Em atendimento por <strong>${esc(user(c.ownerId))}</strong> · Visão administrativa</span></div>`
+      : ''
+    if(pSlot.dataset.key!==pHtml){pSlot.innerHTML=pHtml;pSlot.dataset.key=pHtml}
+  }
+  const hHtml=c&&c.status==='open'&&String(c.transferNote||'').trim()
     ? `<div class="handover-banner" role="note" aria-label="Resumo de passagem"><div class="handover-head"><strong>Resumo de passagem</strong><small>Por ${esc(user(c.transferBy))}${c.transferFromSector?' · de '+esc(sectorLabel(c.transferFromSector)):''}${c.transferAt?' · '+date(c.transferAt):''}</small></div><p>${esc(c.transferNote.trim())}</p></div>`
     : ''
   if(hSlot.dataset.key!==hHtml){hSlot.innerHTML=hHtml;hSlot.dataset.key=hHtml}
@@ -1055,8 +1565,161 @@ function renderThreadBanners(c){
     sSlot.replaceChildren()
   }
 }
-function thread(){
+function renderInlineHistoryTopBar(c,entry){
+  const bar=$('#history-top-bar')
+  if(!bar)return
+  if(!c||!hasHistoryContract(c)){bar.replaceChildren();bar.hidden=true;return}
+  bar.hidden=false
+  const moreBtn=entry?.nextBefore
+    ? btn('inlineHistoryMore',entry.loading?'Carregando…':'Carregar mensagens anteriores',c.id,'ghost-sm',entry.loading?'disabled':'')
+    : ''
+  const pullBtn=btn('inlineHistoryRequest',entry?.requesting?'Solicitando…':'Puxar histórico do WhatsApp',c.id,'ghost-sm',entry?.requesting?'disabled':'')
+  const relBtn=btn('inlineHistoryReload',iconSvg('refresh',14),c.id,'ghost-sm icon-btn','aria-label="Atualizar histórico do WhatsApp" title="Atualizar histórico do WhatsApp"'+(entry?.loading?' disabled':''))
+  const statusHtml=entry?.error
+    ? `<small class="inline-hist-err" role="alert">${esc(entry.error)}</small>`
+    : entry?.status
+      ? `<small class="inline-hist-status" aria-live="polite">${esc(entry.status)}</small>`
+      : ''
+  bar.innerHTML=`<div class="history-top-actions">${moreBtn}${pullBtn}${relBtn}</div>${statusHtml}`
+}
+function renderImportedBubbleHtml(m,contactLike,phone,recoveringId,q='',grouped=false){
+  const from=authorOf(m,contactLike,true)
+  const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
+  const kindTag=m.kind&&m.kind!=='text'&&!isContact?`<span class="tag-pill">${esc(kindLabels[m.kind]||m.kind)}</span> `:''
+  const cls='bubble '+m.direction+' hist-wa'+(m.deletedAt?' deleted':'')+(grouped?' grouped':'')
+  const rawText=m.text||(m.media?.name||'')
+  const copyBtn=!m.deletedAt&&m.text?btn('copyRawText',iconSvg('copy',13),m.text,'msg-copy-btn','aria-label="Copiar texto" title="Copiar texto"'):''
+  const bodyHtml=m.deletedAt
+    ? '<p class="msg-deleted">Mensagem apagada</p>'
+    : `${isContact?'':`<p>${kindTag}${highlightEsc(rawText,q)}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
+  const recoverHtml=m.recoverable&&!m.deletedAt&&phone&&m.id
+    ? `<div class="media-actions">${btn('inlineRecoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
+    : ''
+  const unsignedTag=m.unsigned&&m.direction==='out'?'<span class="unsigned-pill" title="Enviada sem assinatura">Sem assinatura</span>':''
+  return `<div class="${cls}" role="article" data-wa-msg-id="${esc(m.id||'')}">
+    <div class="msg-head"><strong>${esc(from)}</strong>${copyBtn?`<span class="msg-head-actions">${copyBtn}</span>`:''}</div>
+    ${bodyHtml}${recoverHtml}
+    <small class="msg-foot" title="${m.at?esc(date(m.at)):''}"><span>${m.at?formatTimeOnly(m.at):'—'} · WhatsApp</span>${unsignedTag}${messageMarkers(m)}</small>
+  </div>`
+}
+function renderPrivateView(item){
+  const log=$('#history'),foot=$('footer')
+  ensureThreadOverlays()
+  $('#desk').classList.add('active')
+  const ownerLabel=item.ownerName||'outro atendente'
+  const waitTxt=item.waitingSince?formatWaitDuration(Math.max(0,Date.now()-item.waitingSince)):'—'
+  $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
+    ${avatarHtml({id:'',name:item.name,phone:item.phone})}
+    <div class="summary"><strong>${esc(item.name||item.phone)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(item.phone||'')}" title="Copiar telefone">${esc(item.phone||'')}</button> · ${esc(sectorLabel(item.sector))}</small></div>
+    <span class="priv-pill">${iconSvg('lock',12)} Privado</span></div>`
+  renderThreadBanners(null)
+  log.dataset.id='private:'+item.id
+  log.innerHTML=`<div class="private-card" role="region" aria-label="Atendimento privado em andamento">
+    <div class="private-card-icon" aria-hidden="true">${iconSvg('lock',28)}</div>
+    <h2>Atendimento privado em andamento</h2>
+    <p class="private-card-sub">Atendimento privado em andamento por <strong>${esc(ownerLabel)}</strong>.</p>
+    <dl class="private-grid">
+      <div><dt>Cliente</dt><dd>${esc(item.name||item.phone||'—')}</dd></div>
+      <div><dt>Telefone</dt><dd class="mono">${esc(item.phone||'—')}</dd></div>
+      <div><dt>Setor</dt><dd>${esc(sectorLabel(item.sector))}</dd></div>
+      <div><dt>Responsável</dt><dd>${esc(ownerLabel)}</dd></div>
+      <div><dt>Assunto</dt><dd>${esc(item.service||'Não informado')}</dd></div>
+      <div><dt>Protocolo</dt><dd class="mono">${esc(item.protocol||'—')}</dd></div>
+      <div><dt>Tempo de espera</dt><dd>${esc(waitTxt)}</dd></div>
+    </dl>
+    <small>As mensagens desta conversa permanecem protegidas enquanto o atendimento estiver sob responsabilidade de outro integrante da equipe.</small>
+  </div>`
+  foot.innerHTML=`<small>Atendimento privado em andamento por ${esc(ownerLabel)}.</small>`
+  updateScrollBottomBtn()
+}
+function renderWaContactThread(opts={}){
+  const wv=waContactView
+  const log=$('#history'),foot=$('footer')
+  ensureThreadOverlays()
+  $('#desk').classList.add('active')
+  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa" '+pressed(threadSearchOpen))
+  const pullBtn=btn('waThreadRequest',wv.requesting?'Solicitando…':'Solicitar histórico',wv.phone,'ghost-sm',wv.requesting?'disabled':'')
+  const openBtn=btn('openWhatsappQueue','Abrir na fila de atendimento',wv.phone,'primary ghost-sm',`data-name="${esc(wv.name||wv.phone)}"`)
+  $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
+    ${avatarHtml({id:'',name:wv.name,phone:wv.phone})}
+    <div class="summary"><strong>${esc(wv.name||wv.phone)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(wv.phone)}" title="Copiar telefone">${esc(wv.phone)}</button> · Conversa do WhatsApp</small></div>
+    ${searchBtn}</div>
+    <div class="wrap header-actions">${openBtn}${pullBtn}${btn('waThreadReload',iconSvg('refresh',14),wv.phone,'ghost-sm icon-btn','aria-label="Recarregar mensagens" title="Recarregar mensagens"'+(wv.loading?' disabled':''))}</div>`
+  renderThreadBanners(null,true)
+  const prevHeight=log.scrollHeight,prevTop=log.scrollTop
+  const changed=log.dataset.id!=='wa:'+wv.phone
+  const bottom=changed||log.scrollHeight-log.clientHeight-log.scrollTop<65
+  log.dataset.id='wa:'+wv.phone
+  const activeSearch=threadSearchOpen?threadSearchQuery.trim():''
+  const msgs=[...wv.messages].sort((a,b)=>(Number(a.at)||0)-(Number(b.at)||0))
+  const parts=[]
+  if(wv.nextBefore||wv.status||wv.error){
+    parts.push(`<div class="history-top-bar"><div class="history-top-actions">${wv.nextBefore?btn('waThreadMore',wv.loading?'Carregando…':'Carregar mensagens anteriores',wv.phone,'ghost-sm',wv.loading?'disabled':''):''}</div>${wv.error?`<small class="inline-hist-err" role="alert">${esc(wv.error)}</small>`:wv.status?`<small class="inline-hist-status">${esc(wv.status)}</small>`:''}</div>`)
+  }
+  if(msgs.length){
+    let prevDay='',prevDir='',prevAuthor='',prevAt=0
+    for(const m of msgs){
+      const dKey=dayKeyOf(m.at)
+      if(dKey&&dKey!==prevDay){
+        parts.push(`<div class="date-divider" role="separator"><span>${esc(formatDayLabel(m.at))}</span></div>`)
+        prevDay=dKey
+      }
+      const author=authorOf(m,wv,true)
+      const grouped=dKey===prevDay&&m.direction===prevDir&&author===prevAuthor&&Math.abs((Number(m.at)||0)-prevAt)<=180000&&!m.deletedAt
+      parts.push(renderImportedBubbleHtml(m,wv,wv.phone,wv.recoveringId,activeSearch,grouped))
+      prevDir=m.direction;prevAuthor=author;prevAt=Number(m.at)||0
+    }
+  }else if(wv.loading){
+    parts.push(empty('Carregando mensagens do WhatsApp…'))
+  }else{
+    parts.push(empty('Nenhuma mensagem sincronizada para este contato ainda. Clique em "Solicitar histórico" ou "Abrir na fila de atendimento".'))
+  }
+  log.innerHTML=parts.join('')
+  if(threadSearchOpen)updateThreadSearchMatches(false)
+  if(opts.preserveScroll)log.scrollTop=Math.max(0,prevTop+(log.scrollHeight-prevHeight))
+  else if(bottom&&!activeSearch)log.scrollTop=log.scrollHeight
+  updateScrollBottomBtn()
+
+  if(state.wa.status!=='online'){
+    foot.innerHTML='<small>WhatsApp desconectado. Conecte o aparelho em Configurações para enviar mensagens.</small>'
+  }else if(!admin()){
+    foot.innerHTML=`<div class="row"><small>Abra este contato na fila para assumir e responder pelo atendimento.</small>${openBtn}</div>`
+  }else if(changed||!$('#wa-compose')){
+    const sig=signatureOf(state.me)
+    foot.innerHTML=`<form id="wa-compose" data-form="waSend" data-id="${esc(wv.phone)}">
+      <div id="compose-attach"></div>
+      <div id="compose-emoji">${emojiPopoverHtml('wa')}</div>
+      <input type="file" id="compose-file" hidden>
+      <textarea aria-label="Mensagem direta pelo WhatsApp" required maxlength="8192" rows="1" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
+      ${ghostStripHtml(sig,' · iniciará o atendimento')}
+      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'wa','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')}<button class="primary">Enviar</button></div>
+    </form>`
+    const ta=$('#wa-compose textarea')
+    ta.oninput=()=>autoGrowTextarea(ta)
+    ta.onkeydown=e=>{
+      if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!busy)$('#wa-compose').requestSubmit()}
+    }
+    const fInput=$('#compose-file')
+    if(fInput)fInput.onchange=()=>{
+      const file=fInput.files?.[0];fInput.value=''
+      if(!file)return
+      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
+      pendingFile=file;renderComposerBars()
+    }
+    renderComposerBars()
+  }else{
+    const rowEl=$('#wa-compose .compose-sign-row')
+    if(rowEl)rowEl.outerHTML=ghostStripHtml(signatureOf(state.me),' · iniciará o atendimento')
+    const emEl=$('#compose-emoji')
+    if(emEl)emEl.innerHTML=emojiPopoverHtml('wa')
+    renderComposerBars()
+  }
+}
+function thread(opts={}){
   const c=chat(),log=$('#history'),foot=$('footer')
+  ensureThreadOverlays()
+  if(!c&&privateChatView){renderPrivateView(privateChatView);return}
+  if(!c&&waContactView){renderWaContactThread(opts);return}
   $('#desk').classList.toggle('active',!!c)
   if(!c){
     $('header').replaceChildren()
@@ -1064,6 +1727,7 @@ function thread(){
     foot.replaceChildren()
     log.innerHTML=empty('Selecione uma conversa para começar.')
     delete log.dataset.id
+    updateScrollBottomBtn()
     return
   }
   const changed=log.dataset.id!==c.id
@@ -1081,24 +1745,113 @@ function thread(){
     : priorityBadge(c)
   const declineBtn=canDeclineTransfer(c)?btn('declineTransfer','Recusar',c.id):''
   const releaseBtn=writable&&c.ownerId?btn('release','Devolver à fila',c.id):''
-  $('header').innerHTML=`<div class="row"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
+  const moreItems=[
+    writable?`<button type="button" data-do="headerMenuCmd" data-cmd="transfer" data-id="${esc(c.id)}" role="menuitem">Transferir</button>`:'',
+    releaseBtn?`<button type="button" data-do="headerMenuCmd" data-cmd="release" data-id="${esc(c.id)}" role="menuitem">Devolver à fila</button>`:'',
+    writable?`<button type="button" data-do="headerMenuCmd" data-cmd="close" data-id="${esc(c.id)}" class="danger" role="menuitem">Encerrar atendimento</button>`:'',
+    canChangePrio?`<button type="button" data-do="headerMenuCmd" data-cmd="priority" data-id="${esc(c.id)}" role="menuitem">Prioridade: ${esc(PRIORITY_LABELS[prio])}</button>`:'',
+    hasHistoryContract(c)?`<button type="button" data-do="headerMenuCmd" data-cmd="history" data-id="${esc(c.id)}" role="menuitem">Histórico</button>`:'',
+    hasHistoryContract(c)?`<button type="button" data-do="headerMenuCmd" data-cmd="archive" data-id="${esc(c.id)}" role="menuitem">Acervo do WhatsApp</button>`:'',
+    `<button type="button" data-do="headerMenuCmd" data-cmd="edit" data-id="${esc(c.id)}" role="menuitem">Ficha do cliente</button>`
+  ].filter(Boolean).join('')
+  const moreMenu=`<details class="header-more"><summary class="icon-btn" aria-label="Mais ações da conversa" title="Mais ações">${iconSvg('moreVert',18)}</summary><div class="header-more-list" role="menu">${moreItems}</div></details>`
+  $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
     ${avatarHtml(c)}
-    <div class="summary"><strong>${esc(c.name)}</strong><small>${esc(c.phone)} · ${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
-    ${searchBtn}${histBtn}${btn('edit','Ficha')}</div><div class="wrap">
+    <div class="summary"><strong>${esc(c.name)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(c.phone)}" title="Copiar telefone">${esc(c.phone)}</button> · ${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
+    ${searchBtn}${moreMenu}</div><div class="wrap header-actions">
     ${c.status==='closed'?btn('reopen','Reabrir'):(canClaim(c)?btn('claim',claimLabel,'','primary'):'')+declineBtn+(writable?btn('transfer','Transferir')+releaseBtn+btn('close','Encerrar'):'')}
-    ${prioHtml}${pend}${proto}${svc}
+    ${prioHtml}${histBtn}${btn('edit','Ficha')}${pend}${proto}${svc}
     ${c.tags.map(t=>'<small>#'+esc(t)+'</small>').join('')}</div>`
   observeAvatars($('header'))
   renderThreadBanners(c)
+
+  if(hasHistoryContract(c)&&waStore.supported){
+    const existing=inlineHistoryCache.get(c.id)
+    if(!existing){
+      void loadInlineHistory(c.id,false,{silent:true})
+    }else if(state.wa?.lastSyncAt&&existing.lastSyncAt!==state.wa.lastSyncAt&&!existing.loading){
+      void loadInlineHistory(c.id,false,{silent:true})
+    }
+  }
+  const histEntry=inlineHistoryCache.get(c.id)||null
+
+  const prevHeight=log.scrollHeight,prevTop=log.scrollTop
   const bottom=changed || log.scrollHeight-log.clientHeight-log.scrollTop<65
   log.dataset.id=c.id
   if(changed)log.replaceChildren()
+  let topBar=$('#history-top-bar')
+  let mergedBlock=$('#wa-merged-block')
+  let firstDateEl=$('#history-first-date')
+  let stream=$('#history-stream')
+  if(!stream){
+    log.replaceChildren()
+    topBar=document.createElement('div');topBar.id='history-top-bar';topBar.className='history-top-bar'
+    mergedBlock=document.createElement('div');mergedBlock.id='wa-merged-block';mergedBlock.className='wa-merged-block'
+    firstDateEl=document.createElement('div');firstDateEl.id='history-first-date';firstDateEl.className='date-divider';firstDateEl.setAttribute('role','separator')
+    stream=document.createElement('div');stream.id='history-stream';stream.className='history-stream'
+    log.append(topBar,mergedBlock,firstDateEl,stream)
+  }
+  renderInlineHistoryTopBar(c,histEntry)
+
   const activeSearch=threadSearchOpen?threadSearchQuery.trim():''
+  const remoteList=histEntry?.messages||[]
+  let lastMergedDay=''
+  if(remoteList.length){
+    const seenIds=new Set(c.messages.map(m=>m.id).filter(Boolean))
+    const seenExt=new Set(c.messages.map(m=>m.external).filter(Boolean))
+    const importedOnly=remoteList.filter(r=>(!r.id||!seenIds.has(r.id))&&(!r.external||!seenExt.has(r.external)))
+      .sort((a,b)=>(Number(a.at)||0)-(Number(b.at)||0))
+    const mParts=[]
+    let pDay='',pDir='',pAuth='',pAt=0
+    for(const r of importedOnly){
+      const dKey=dayKeyOf(r.at)
+      if(dKey&&dKey!==pDay){
+        mParts.push(`<div class="date-divider" role="separator"><span>${esc(formatDayLabel(r.at))}</span></div>`)
+        pDay=dKey
+      }
+      const auth=authorOf(r,c,true)
+      const grouped=dKey===pDay&&r.direction===pDir&&auth===pAuth&&Math.abs((Number(r.at)||0)-pAt)<=180000&&!r.deletedAt
+      mParts.push(renderImportedBubbleHtml(r,c,c.phone,histEntry?.recoveringId||null,activeSearch,grouped))
+      pDir=r.direction;pAuth=auth;pAt=Number(r.at)||0
+    }
+    lastMergedDay=pDay
+    const mKey=mParts.join('')
+    if(mergedBlock.dataset.key!==mKey){
+      mergedBlock.innerHTML=mKey
+      mergedBlock.dataset.key=mKey
+      mergedBlock.hidden=!mKey
+    }
+  }else if(mergedBlock.dataset.key!==''){
+    mergedBlock.replaceChildren()
+    mergedBlock.dataset.key=''
+    mergedBlock.hidden=true
+  }
+
+  const firstChatDay=c.messages.length?dayKeyOf(c.messages[0].at):''
+  if(firstChatDay&&firstChatDay!==lastMergedDay){
+    const fdHtml=`<span>${esc(formatDayLabel(c.messages[0].at))}</span>`
+    if(firstDateEl.dataset.key!==fdHtml){firstDateEl.innerHTML=fdHtml;firstDateEl.dataset.key=fdHtml}
+    firstDateEl.hidden=false
+  }else{
+    firstDateEl.hidden=true
+    firstDateEl.replaceChildren()
+    delete firstDateEl.dataset.key
+  }
+
+  // Render chat messages inside #history-stream preserving exact child order for same-day messages
+  const desiredNodes=[]
+  let prevDay=firstChatDay,prevDir='',prevAuthor='',prevAt=0
   c.messages.forEach((m,i)=>{
+    const dKey=dayKeyOf(m.at)
+    if(i>0&&dKey&&prevDay&&dKey!==prevDay){
+      desiredNodes.push({type:'divider',key:dKey,label:formatDayLabel(m.at)})
+    }
     const isAuto=m.direction==='out'&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
     const from=authorOf(m,c,false)
+    const grouped=i>0&&dKey===prevDay&&m.direction===prevDir&&from===prevAuthor&&Math.abs((Number(m.at)||0)-prevAt)<=180000&&!m.deletedAt
     const showMenu=c.status==='open'&&m.direction==='out'&&!m.deletedAt&&!!(m.canEdit||m.canDelete)
-    const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">${iconSvg('more')}</summary><div class="msg-menu-list" role="menu">${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
+    const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">${iconSvg('more')}</summary><div class="msg-menu-list" role="menu">${m.text?btn('copyMsgText','Copiar texto',m.id,'','role="menuitem"'):''}${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
+    const copyBtn=!m.deletedAt&&m.text&&m.id?btn('copyMsgText',iconSvg('copy',13),m.id,'msg-copy-btn','aria-label="Copiar texto" title="Copiar texto"'):''
     const replyBtn=writable&&m.direction!=='note'&&!m.deletedAt&&m.id?btn('replyMsg',iconSvg('reply',14),m.id,'msg-reply-btn','aria-label="Responder mensagem" title="Responder"'):''
     const quoteHtml=!m.deletedAt&&m.replyTo
       ? `<button type="button" class="quote-box" data-do="jumpMsg" data-id="${esc(m.replyTo.id||'')}"><strong>${esc(m.replyTo.authorName||'Mensagem')}</strong><span>${esc(m.replyTo.text||'Anexo')}</span></button>`
@@ -1108,19 +1861,52 @@ function thread(){
     const bodyHtml=m.deletedAt
       ? '<p class="msg-deleted">Mensagem apagada</p>'
       : `${quoteHtml}${isContact?'':textHtml}${mediaHtml(m.media,m.kind,m.text)}`
-    const headActions=replyBtn||menuHtml?`<span class="msg-head-actions">${replyBtn}${menuHtml}</span>`:''
-    const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${headActions}</div>${bodyHtml}<small>${date(m.at)} ${receipts[m.status]||''}${messageMarkers(m)}</small>`
-    const node=log.children[i]||log.appendChild(document.createElement('article'))
+    const headActions=copyBtn||replyBtn||menuHtml?`<span class="msg-head-actions">${copyBtn}${replyBtn}${menuHtml}</span>`:''
+    const rcpt=m.direction==='out'?receiptSvg(m.status):''
+    const resendHtml=writable&&m.direction==='out'&&m.status==='failed'&&m.text&&!m.deletedAt&&m.id
+      ? btn('resendMsg','Reenviar',m.id,'resend-btn')
+      : ''
+    const unsignedTag=m.unsigned&&m.direction==='out'?'<span class="unsigned-pill" title="Enviada sem assinatura (modo fantasma)">Sem assinatura</span>':''
+    const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${headActions}</div>${bodyHtml}<small class="msg-foot" title="${esc(date(m.at))}"><span>${formatTimeOnly(m.at)}</span>${rcpt}${unsignedTag}${messageMarkers(m)}${resendHtml}</small>`
     const menuUp=i>=Math.max(1,c.messages.length-2)?' menu-up':''
-    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')+menuUp
-    node.dataset.msgId=m.id||''
-    if(node.contentKey!==html||node.className!==cls){
-      node.className=cls
-      node.innerHTML=html
-      node.contentKey=html
+    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')+(grouped?' grouped':'')+menuUp
+    desiredNodes.push({type:'msg',id:m.id||'',cls,html})
+    prevDay=dKey||prevDay;prevDir=m.direction;prevAuthor=from;prevAt=Number(m.at)||0
+  })
+
+  desiredNodes.forEach((item,idx)=>{
+    let node=stream.children[idx]
+    const wantTag=item.type==='divider'?'DIV':'ARTICLE'
+    if(!node||node.tagName!==wantTag){
+      const fresh=document.createElement(wantTag.toLowerCase())
+      if(node)stream.replaceChild(fresh,node)
+      else stream.appendChild(fresh)
+      node=fresh
+    }
+    if(item.type==='divider'){
+      const dHtml=`<span>${esc(item.label)}</span>`
+      if(node.contentKey!==dHtml||node.className!=='date-divider'){
+        node.className='date-divider'
+        node.setAttribute('role','separator')
+        delete node.dataset.msgId
+        node.innerHTML=dHtml
+        node.contentKey=dHtml
+      }
+    }else{
+      node.dataset.msgId=item.id
+      const keepFlash=node.classList.contains('quote-flash')?' quote-flash':''
+      const targetCls=item.cls+keepFlash
+      if(node.contentKey!==item.html||node.className!==targetCls){
+        node.className=targetCls
+        if(node.contentKey!==item.html){
+          node.innerHTML=item.html
+          node.contentKey=item.html
+        }
+      }
     }
   })
-  while(log.children.length>c.messages.length)log.lastChild.remove()
+  while(stream.children.length>desiredNodes.length)stream.lastChild.remove()
+
   if(threadSearchOpen)updateThreadSearchMatches(false)
   const sig=signatureOf(state.me)
   if(!writable){
@@ -1136,20 +1922,22 @@ function thread(){
     const note=mode==='note'
     const signHint=note
       ? `<small class="compose-sign">Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe</small>`
-      : `<small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong></small>`
+      : ghostStripHtml(sig)
     foot.innerHTML=`<form id="compose" data-form="compose" data-mode="${mode}" class="${note?'private':''}">
       <div id="compose-reply"></div>
       <div id="compose-attach"></div>
       <div id="slash-menu" class="slash-menu" hidden></div>
+      <div id="compose-emoji">${note?'':emojiPopoverHtml('main')}</div>
       <input type="file" id="compose-file" hidden>
-      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, digite / para modelos ou cole uma imagem (Ctrl+V)…'}"></textarea>
+      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="1" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, digite / para modelos ou cole uma imagem (Ctrl+V)…'}"></textarea>
       ${signHint}
-      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('toggleSlash','/','','icon-btn slash-trigger','aria-label="Modelos rápidos (/)" title="Modelos rápidos (/)"')+btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
+      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('toggleEmoji',iconSvg('smile'),'main','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')+btn('toggleSlash','/','','icon-btn slash-trigger','aria-label="Modelos rápidos (/)" title="Modelos rápidos (/)"')+btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
     const ta=$('#compose textarea')
     const savedDraft=drafts.get(c.id+':'+mode)||''
-    if(savedDraft)ta.value=savedDraft
+    if(savedDraft){ta.value=savedDraft;autoGrowTextarea(ta)}
     ta.oninput=()=>{
       drafts.set(c.id+':'+mode,ta.value)
+      autoGrowTextarea(ta)
       if(mode==='send'){
         if(ta.value.startsWith('/')){slashOpen=true;slashIndex=0;renderSlashMenu()}
         else if(slashOpen){slashOpen=false;renderSlashMenu()}
@@ -1186,17 +1974,23 @@ function thread(){
     renderComposerBars()
     renderSlashMenu()
   }else{
-    const signEl=$('#compose .compose-sign')
-    if(signEl){
-      const nextSign=mode==='note'
-        ? `Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe`
-        : `Assinatura ao cliente: <strong>${esc(sig)}</strong>`
-      if(signEl.innerHTML!==nextSign)signEl.innerHTML=nextSign
+    if(mode==='note'){
+      const signEl=$('#compose .compose-sign')
+      const nextSign=`Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe`
+      if(signEl&&signEl.innerHTML!==nextSign)signEl.innerHTML=nextSign
+    }else{
+      const rowEl=$('#compose .compose-sign-row')
+      const nextRow=ghostStripHtml(sig)
+      if(rowEl&&rowEl.outerHTML!==nextRow)rowEl.outerHTML=nextRow
+      const emEl=$('#compose-emoji')
+      if(emEl)emEl.innerHTML=emojiPopoverHtml('main')
     }
     renderComposerBars()
     if(slashOpen)renderSlashMenu()
   }
-  if(bottom&&!activeSearch)log.scrollTop=log.scrollHeight
+  if(opts.preserveScroll)log.scrollTop=Math.max(0,prevTop+(log.scrollHeight-prevHeight))
+  else if(bottom&&!activeSearch)log.scrollTop=log.scrollHeight
+  updateScrollBottomBtn()
 }
 const field=(label,key,value='',type='text',extra='required')=>`<label>${label}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`
 const area=(label,key,text,extra='',max=8192)=>`<label>${label}<textarea rows="4" maxlength="${max}" name="${key}" ${extra}>${esc(text)}</textarea></label>`
@@ -1251,20 +2045,20 @@ function owners(){
   }
   ownerSel.innerHTML=options(map,'')
 }
-function updateUserSigPreview(){
-  const form=$('dialog form[data-form="user"]')
-  const out=$('#user-sig-preview')
+function syncSigField(form,previewId){
+  const out=$(previewId)
   if(!form||!out)return
-  const sig=signatureOf({name:form.elements.name.value,jobTitle:form.elements.jobTitle?.value})
+  const name=form.elements.name?.value||''
+  const jobTitle=form.elements.jobTitle?.value||''
+  const sigInput=form.elements.signature
+  const auto=identityOf(name,jobTitle)
+  if(sigInput&&sigInput.dataset.custom!=='1')sigInput.value=auto
+  const customVal=sigInput&&sigInput.dataset.custom==='1'?sigInput.value.trim():''
+  const sig=signatureOf({name,jobTitle,signature:customVal})
   out.textContent=sig||'(Informe o nome completo)'
 }
-function updateProfileSigPreview(){
-  const form=$('#profile-form')
-  const out=$('#profile-sig-preview')
-  if(!form||!out)return
-  const sig=signatureOf({name:form.elements.name.value,jobTitle:form.elements.jobTitle?.value})
-  out.textContent=sig||'(Informe o nome completo)'
-}
+function updateUserSigPreview(){syncSigField($('dialog form[data-form="user"]'),'#user-sig-preview')}
+function updateProfileSigPreview(){syncSigField($('#profile-form'),'#profile-sig-preview')}
 function ficha(c){
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<div class="meta-row"><small>Protocolo de atendimento</small><div class="row"><strong class="mono">${esc(c.protocol.trim())}</strong>${btn('copyProtocol','Copiar',c.id,'ghost-sm')}</div></div>`:''
   const svc=typeof c.service==='string'&&c.service.trim()?`<div class="meta-row"><small>Serviço selecionado</small><span class="svc-pill">${esc(c.service.trim())}</span></div>`:''
@@ -1621,16 +2415,19 @@ function renderArchiveFooter(sel,linkedChat){
     return
   }
   const sig=signatureOf(state.me)
+  const suffix=linkedChat&&linkedChat.status==='closed'?' · reabrirá o atendimento':(!linkedChat?' · iniciará o atendimento':'')
   if(foot.dataset.phone!==sel.phone||!$('#archive-compose')){
     foot.dataset.phone=sel.phone
     foot.innerHTML=`<form id="archive-compose" data-form="archiveSend" data-id="${esc(sel.phone)}">
       <div id="archive-attach"></div>
+      <div id="archive-emoji">${emojiPopoverHtml('archive')}</div>
       <input type="file" id="archive-file" hidden>
-      <textarea aria-label="Mensagem no acervo" required maxlength="8192" rows="2" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
-      <small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong>${linkedChat&&linkedChat.status==='closed'?' · reabrirá o atendimento':(!linkedChat?' · iniciará o atendimento':'')}</small>
-      <div class="row">${btn('pickFile',iconSvg('paperclip'),'archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart',iconSvg('mic'),'archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
+      <textarea aria-label="Mensagem no acervo" required maxlength="8192" rows="1" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
+      ${ghostStripHtml(sig,suffix)}
+      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'archive','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart',iconSvg('mic'),'archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
     </form>`
     const ta=$('#archive-compose textarea')
+    ta.oninput=()=>autoGrowTextarea(ta)
     ta.onpaste=e=>{
       const file=[...(e.clipboardData?.files||[])][0]
       if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{archivePendingFile=file;renderComposerBars()}}
@@ -1650,6 +2447,13 @@ function renderArchiveFooter(sel,linkedChat){
       archivePendingFile=file
       renderComposerBars()
     }
+    renderComposerBars()
+  }else{
+    const rowEl=$('#archive-compose .compose-sign-row')
+    const nextRow=ghostStripHtml(sig,suffix)
+    if(rowEl&&rowEl.outerHTML!==nextRow)rowEl.outerHTML=nextRow
+    const emEl=$('#archive-emoji')
+    if(emEl)emEl.innerHTML=emojiPopoverHtml('archive')
     renderComposerBars()
   }
 }
@@ -1742,7 +2546,7 @@ function renderArchiveDetail(scrollMode='keep'){
   }
   renderArchiveFooter(sel,linkedChat)
 }
-const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',release:'Devolveu à fila',declineTransfer:'Recusou transferência',reassign:'Redistribuiu atendimento',transferTimeout:'Tempo limite de transferência',availability:'Alterou disponibilidade',sector:'Configurou setor',deleteSector:'Removeu setor',priority:'Alterou prioridade',service:'Alterou assunto',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',profile:'Atualizou perfil',removeAvatar:'Removeu foto de perfil',avatar:'Atualizou foto de perfil',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
+const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',release:'Devolveu à fila',declineTransfer:'Recusou transferência',reassign:'Redistribuiu atendimento',transferTimeout:'Tempo limite de transferência',availability:'Alterou disponibilidade',sector:'Configurou setor',deleteSector:'Removeu setor',priority:'Alterou prioridade',service:'Alterou assunto',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',profile:'Atualizou perfil',removeAvatar:'Removeu foto de perfil',avatar:'Atualizou foto de perfil',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',openWhatsapp:'Abriu contato do WhatsApp',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
 function formatAuditAction(raw){
   if(actions[raw])return actions[raw]
   if(raw.startsWith('editMessage '))return raw.endsWith('failed')?'Falha ao editar mensagem':'Editou mensagem'
@@ -1900,13 +2704,19 @@ function management(){
   if(view==='profile'){
     const me=state.me
     if(!$('#profile-form')){
+      const hasCustomSig=!!(me.signature&&me.signature.trim())
+      const initSig=hasCustomSig?me.signature.trim():identityOf(me.name,me.jobTitle)
       page.innerHTML=`<div class="stack profile-page">${pageHead(tabs.profile,'','NOTARE · MEU PERFIL')}
         <section id="profile-photo-card" class="cfg-card stack"></section>
         <form id="profile-form" class="cfg-card stack" data-form="profile">
           <h2>Meus dados</h2>
           ${field('Nome completo','name',me.name,'text','required maxlength="120"')}
           ${field('Função no tabelionato (opcional)','jobTitle',me.jobTitle??'','text','maxlength="120" placeholder="Ex.: Escrevente, Auxiliar de Protesto"')}
-          <div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><strong id="profile-sig-preview"></strong></div>
+          <div class="sig-field-wrap">
+            <div class="row sig-field-head"><label for="profile-signature">Assinatura nas mensagens</label>${btn('resetProfileSig','Restaurar padrão','','ghost-sm')}</div>
+            <input id="profile-signature" type="text" name="signature" maxlength="160" value="${esc(initSig)}" data-custom="${hasCustomSig?'1':'0'}" placeholder="Padrão automático: Nome - Função">
+          </div>
+          <div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><span class="sig-wa-wrap"><span class="sig-star" aria-hidden="true">*</span><strong id="profile-sig-preview"></strong><span class="sig-star" aria-hidden="true">*</span></span></div>
           <div class="profile-pwd stack">
             <div class="row"><h3>Alterar senha</h3><span class="tag-pill">Opcional</span></div>
             <small>Preencha apenas se desejar trocar sua senha de acesso.</small>
@@ -1921,6 +2731,10 @@ function management(){
       const form=$('#profile-form')
       form.elements.name.oninput=updateProfileSigPreview
       form.elements.jobTitle.oninput=updateProfileSigPreview
+      form.elements.signature.oninput=()=>{
+        form.elements.signature.dataset.custom=form.elements.signature.value.trim()?'1':'0'
+        updateProfileSigPreview()
+      }
       updateProfileSigPreview()
     }
     const photoCard=$('#profile-photo-card')
@@ -2008,8 +2822,209 @@ async function click(cmd,id,btnEl){
     case 'quickSearch':return openQuickSearch()
     case 'view':return navigate(id)
     case 'chat':return openChat(id)
-    case 'back':return openChat(null)
-    case 'filter':filter=id;return queue()
+    case 'back':
+      privateChatView=null
+      waContactView=null
+      return openChat(null)
+    case 'filter':
+      filter=id
+      if(id==='whatsapp'&&!waStore.loaded&&waStore.supported)void loadWaContacts(false)
+      return queue()
+    case 'goConfigConnect':return navigate('config')
+    case 'openActiveItem':{
+      const item=allActiveSource().find(x=>x.id===id)
+      if(!item)return
+      if((item.canOpen||admin())&&state.chats.some(x=>x.id===item.id))return openChat(item.id)
+      chatId=null
+      waContactView=null
+      privateChatView=item
+      thread()
+      return queue()
+    }
+    case 'openWaContact':return openWaContact(id,btnEl?.dataset.name||'')
+    case 'waMoreContacts':return loadWaContacts(true)
+    case 'openWhatsappQueue':{
+      const phone=id||waContactView?.phone
+      if(!phone)return
+      const name=btnEl?.dataset.name||waContactView?.name||''
+      await act({action:'openWhatsapp',phone,name})
+      notice('Conversa aberta na fila de atendimento')
+      return
+    }
+    case 'waThreadMore':return loadWaContactMessages(true)
+    case 'waThreadReload':
+      if(waContactView){waContactView.status='';return loadWaContactMessages(false)}
+      return
+    case 'waThreadRequest':{
+      if(!waContactView||waContactView.requesting)return
+      const target=waContactView,tok=target.token
+      target.requesting=true;target.error='';target.status='Solicitando histórico ao WhatsApp…'
+      thread()
+      try{
+        await act({action:'history',phone:target.phone})
+        if(waContactView&&waContactView.phone===target.phone&&waContactView.token===tok){
+          target.requesting=false
+          target.status='Solicitação enviada ao WhatsApp. Clique em atualizar após alguns instantes.'
+          thread()
+        }
+      }catch(e){
+        if(waContactView&&waContactView.phone===target.phone){
+          target.requesting=false;target.status=''
+          target.error=e.message||'Não foi possível solicitar o histórico ao WhatsApp'
+          thread()
+        }
+        notice(e.message)
+      }
+      return
+    }
+    case 'inlineHistoryMore':return loadInlineHistory(id||chatId,true,{silent:false})
+    case 'inlineHistoryReload':{
+      const cid=id||chatId
+      const entry=inlineHistoryCache.get(cid)
+      if(entry)entry.status=''
+      return loadInlineHistory(cid,false,{silent:false})
+    }
+    case 'inlineHistoryRequest':{
+      const cid=id||chatId
+      const target=state?.chats.find(x=>x.id===cid)
+      if(!target)return
+      let entry=inlineHistoryCache.get(cid)
+      if(!entry){
+        entry={messages:[],nextBefore:null,loading:false,loaded:false,error:'',status:'',requesting:false,recoveringId:null,lastSyncAt:null,token:0}
+        inlineHistoryCache.set(cid,entry)
+      }
+      if(entry.requesting)return
+      entry.requesting=true;entry.error='';entry.status='Solicitando histórico ao WhatsApp…'
+      renderInlineHistoryTopBar(target,entry)
+      try{
+        await act({action:'history',chatId:cid})
+        entry.requesting=false
+        entry.status='Solicitação enviada ao WhatsApp. Clique no ícone de atualizar após alguns instantes.'
+        if(chatId===cid)renderInlineHistoryTopBar(target,entry)
+      }catch(e){
+        entry.requesting=false;entry.status=''
+        entry.error=e.message||'Não foi possível solicitar o histórico ao WhatsApp'
+        if(chatId===cid)renderInlineHistoryTopBar(target,entry)
+        notice(e.message)
+      }
+      return
+    }
+    case 'inlineRecoverMedia':{
+      const phone=btnEl?.dataset.phone||''
+      if(!phone||!id)return
+      if(waContactView&&waContactView.phone===phone){
+        if(waContactView.recoveringId)return
+        waContactView.recoveringId=id;waContactView.error=''
+        thread()
+        try{
+          await act({action:'recoverMedia',phone,messageId:id})
+          if(waContactView&&waContactView.phone===phone){
+            waContactView.recoveringId=null
+            await loadWaContactMessages(false)
+            notice('Mídia recuperada com sucesso')
+          }
+        }catch(e){
+          if(waContactView&&waContactView.phone===phone){
+            waContactView.recoveringId=null
+            waContactView.error=e.message||'Não foi possível recuperar a mídia.'
+            thread()
+          }
+          notice(e.message||'Não foi possível recuperar a mídia.')
+        }
+        return
+      }
+      if(c){
+        const entry=inlineHistoryCache.get(c.id)
+        if(!entry||entry.recoveringId)return
+        entry.recoveringId=id;entry.error=''
+        thread()
+        try{
+          await act({action:'recoverMedia',phone,messageId:id})
+          entry.recoveringId=null
+          await loadInlineHistory(c.id,false,{silent:false})
+          notice('Mídia recuperada com sucesso')
+        }catch(e){
+          entry.recoveringId=null
+          entry.error=e.message||'Não foi possível recuperar a mídia.'
+          if(chatId===c.id)thread()
+          notice(e.message||'Não foi possível recuperar a mídia.')
+        }
+      }
+      return
+    }
+    case 'toggleGhost':
+      ghostMode=!ghostMode
+      if(view==='desk')thread()
+      if(archiveModal&&dialog.open)renderArchiveDetail('keep')
+      return
+    case 'toggleEmoji':{
+      const scope=id||'main'
+      emojiOpenScope=emojiOpenScope===scope?'':scope
+      if(scope==='archive'&&archiveModal&&dialog.open)renderArchiveDetail('keep')
+      else if(view==='desk')thread()
+      return
+    }
+    case 'pickEmoji':{
+      const em=btnEl?.dataset.emoji||''
+      const scope=id||'main'
+      if(!em)return
+      const ta=scope==='archive'?$('#archive-compose textarea'):scope==='wa'?$('#wa-compose textarea'):$('#compose textarea')
+      if(ta){
+        const start=ta.selectionStart??ta.value.length
+        const end=ta.selectionEnd??ta.value.length
+        ta.value=ta.value.slice(0,start)+em+ta.value.slice(end)
+        const pos=start+em.length
+        try{ta.setSelectionRange(pos,pos)}catch{}
+        if(scope==='main'&&chatId)drafts.set(chatId+':'+mode,ta.value)
+        autoGrowTextarea(ta)
+        ta.focus()
+      }
+      emojiOpenScope=''
+      if(scope==='archive'&&archiveModal&&dialog.open)renderArchiveDetail('keep')
+      else if(view==='desk')thread()
+      return
+    }
+    case 'scrollBottom':{
+      const log=$('#history')
+      if(log)log.scrollTo({top:log.scrollHeight,behavior:'smooth'})
+      return
+    }
+    case 'closeLightbox':return closeLightbox()
+    case 'copyPhone':return copyText(id,'Telefone')
+    case 'copyMsgText':{
+      btnEl?.closest('details')?.removeAttribute('open')
+      const m=c?.messages.find(x=>x.id===id)
+      if(m?.text)copyText(m.text,'Mensagem')
+      return
+    }
+    case 'copyRawText':return copyText(id,'Mensagem')
+    case 'resendMsg':{
+      const m=c?.messages.find(x=>x.id===id)
+      if(!c||!m||!m.text||!editable(c))return
+      await act({action:'send',chatId:c.id,text:m.text,...(m.unsigned?{unsigned:true}:{})})
+      notice('Mensagem reenviada')
+      return
+    }
+    case 'headerMenuCmd':{
+      btnEl?.closest('details')?.removeAttribute('open')
+      const sub=btnEl?.dataset.cmd
+      if(sub)return click(sub,id,btnEl)
+      return
+    }
+    case 'resetProfileSig':{
+      const form=$('#profile-form')
+      if(!form)return
+      form.elements.signature.dataset.custom='0'
+      updateProfileSigPreview()
+      return
+    }
+    case 'resetUserSig':{
+      const form=$('dialog form[data-form="user"]')
+      if(!form)return
+      form.elements.signature.dataset.custom='0'
+      updateUserSigPreview()
+      return
+    }
     case 'copyProtocol':{
       const target=state?.chats.find(x=>x.id===id)||c
       if(target?.protocol)copyText(target.protocol.trim(),'Protocolo de atendimento')
@@ -2286,7 +3301,7 @@ async function click(cmd,id,btnEl){
       qSort=qSort==='wait'?'recent':'wait'
       return queue()
     case 'toggleThreadSearch':{
-      if(!c)return
+      if(!c&&!waContactView)return
       threadSearchOpen=!threadSearchOpen
       if(!threadSearchOpen){threadSearchQuery='';threadMatchIdx=0}
       thread()
@@ -2417,10 +3432,13 @@ async function click(cmd,id,btnEl){
       const curRole=u.role||'triagem'
       const checkedSet=new Set(u.id?userSectorIds(u):[curRole==='admin'?'triagem':curRole])
       const secChecks=sectorList().map(s=>`<label class="sector-check-item"><input type="checkbox" name="sectorCheck" value="${esc(s.id)}" ${checkedSet.has(s.id)?'checked':''}><span>${esc(s.label)}</span></label>`).join('')
+      const hasCustomSig=!!(u.signature&&u.signature.trim())
+      const initSig=hasCustomSig?u.signature.trim():identityOf(u.name,u.jobTitle)
       modal(cmd,'Usuário',
         field('Nome completo','name',u.name,'text','required maxlength="120"')+
         field('Função no tabelionato (opcional)','jobTitle',u.jobTitle??'','text','maxlength="120" placeholder="Ex.: Escrevente, Auxiliar de Protesto"')+
-        '<div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><strong id="user-sig-preview"></strong></div>'+
+        `<div class="sig-field-wrap"><div class="row sig-field-head"><label for="user-signature">Assinatura nas mensagens</label>${btn('resetUserSig','Restaurar padrão','','ghost-sm')}</div><input id="user-signature" type="text" name="signature" maxlength="160" value="${esc(initSig)}" data-custom="${hasCustomSig?'1':'0'}" placeholder="Padrão automático: Nome - Função"></div>`+
+        '<div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><span class="sig-wa-wrap"><span class="sig-star" aria-hidden="true">*</span><strong id="user-sig-preview"></strong><span class="sig-star" aria-hidden="true">*</span></span></div>'+
         field('Login','login',u.login)+
         field(id?'Nova senha (opcional)':'Senha','password','','password','minlength="8" maxlength="256" autocomplete="new-password" '+(id?'':'required'))+
         select('Perfil de acesso','role',roleDict(),curRole)+
@@ -2429,6 +3447,10 @@ async function click(cmd,id,btnEl){
       const form=$('dialog form[data-form="user"]')
       form.elements.name.oninput=updateUserSigPreview
       form.elements.jobTitle.oninput=updateUserSigPreview
+      form.elements.signature.oninput=()=>{
+        form.elements.signature.dataset.custom=form.elements.signature.value.trim()?'1':'0'
+        updateUserSigPreview()
+      }
       form.elements.role.onchange=()=>{
         const r=form.elements.role.value
         const box=$('#user-sectors-box')
@@ -2481,11 +3503,76 @@ document.addEventListener('click',e=>{
     return
   }
   if(!e.target.closest('.msg-menu'))document.querySelectorAll('.msg-menu[open]').forEach(d=>d.removeAttribute('open'))
+  if(!e.target.closest('.header-more'))document.querySelectorAll('.header-more[open]').forEach(d=>d.removeAttribute('open'))
   if(slashOpen&&!e.target.closest('#compose')){slashOpen=false;renderSlashMenu()}
+  if(emojiOpenScope&&!e.target.closest('.emoji-popover')&&!e.target.closest('[data-do="toggleEmoji"]')){
+    const prev=emojiOpenScope
+    emojiOpenScope=''
+    if(prev==='archive'&&archiveModal&&dialog.open)renderArchiveDetail('keep')
+    else if(view==='desk')thread()
+  }
+  if(e.target.id==='lightbox'){closeLightbox();return}
+  const bubbleImg=e.target.closest('.bubble img')
+  if(bubbleImg&&bubbleImg.src){
+    openLightbox(bubbleImg.src,bubbleImg.alt||'imagem')
+    return
+  }
   const button=e.target.closest('button[data-do]')
   if(button)click(button.dataset.do,button.dataset.id,button).catch(e=>notice(e.message))
 })
+$('#history')?.addEventListener('scroll',updateScrollBottomBtn,{passive:true})
+const threadEl=$('#thread')
+if(threadEl){
+  const canAcceptDrop=()=>{
+    if(!state)return false
+    const c=chat()
+    if(c&&editable(c)&&mode==='send')return true
+    if(waContactView&&admin()&&state.wa.status==='online')return true
+    return false
+  }
+  threadEl.addEventListener('dragenter',e=>{
+    if(!canAcceptDrop()||!e.dataTransfer?.types?.includes('Files'))return
+    e.preventDefault()
+    dropDepth++
+    ensureThreadOverlays()
+    const ov=$('#drop-overlay')
+    if(ov)ov.hidden=false
+  })
+  threadEl.addEventListener('dragover',e=>{
+    if(!canAcceptDrop()||!e.dataTransfer?.types?.includes('Files'))return
+    e.preventDefault()
+    e.dataTransfer.dropEffect='copy'
+  })
+  threadEl.addEventListener('dragleave',e=>{
+    if(!e.dataTransfer?.types?.includes('Files'))return
+    dropDepth=Math.max(0,dropDepth-1)
+    if(dropDepth===0){const ov=$('#drop-overlay');if(ov)ov.hidden=true}
+  })
+  threadEl.addEventListener('drop',e=>{
+    dropDepth=0
+    const ov=$('#drop-overlay')
+    if(ov)ov.hidden=true
+    if(!canAcceptDrop())return
+    const file=[...(e.dataTransfer?.files||[])][0]
+    if(!file)return
+    e.preventDefault()
+    if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
+    pendingFile=file
+    renderComposerBars()
+    notice('Arquivo pronto para envio: '+file.name)
+  })
+}
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if($('#lightbox')&&!$('#lightbox').hidden){e.preventDefault();closeLightbox();return}
+    if(emojiOpenScope){
+      const prev=emojiOpenScope
+      emojiOpenScope=''
+      if(prev==='archive'&&archiveModal&&dialog.open)renderArchiveDetail('keep')
+      else if(view==='desk')thread()
+      return
+    }
+  }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&state){
     e.preventDefault()
     if(quickSearchOpen&&dialog.open)dialog.close()
@@ -2503,15 +3590,46 @@ document.addEventListener('submit',async e=>{
     const file=pendingFile
     const caption=String(values.text||'').trim()
     try{
-      await uploadMedia({chatId,file,caption,ptt:false,replyToId:replyTarget?.id||''})
+      await uploadMedia({chatId,file,caption,ptt:false,replyToId:replyTarget?.id||'',unsigned:ghostMode})
       pendingFile=null
       replyTarget=null
       slashOpen=false
+      emojiOpenScope=''
       drafts.delete(chatId+':send')
-      if(form.isConnected){form.reset();$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
+      if(form.isConnected){form.reset();autoGrowTextarea(form.elements.text);$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
       renderComposerBars()
       renderSlashMenu()
       notice('Arquivo enviado')
+    }catch(err){notice(err.message)}
+    return
+  }
+  if(action==='waSend'){
+    if(!waContactView)return
+    const sel=waContactView
+    if(pendingFile){
+      const file=pendingFile
+      const caption=String(values.text||'').trim()
+      try{
+        await uploadMedia({phone:sel.phone,name:sel.name||'',file,caption,ptt:false,unsigned:ghostMode})
+        pendingFile=null
+        emojiOpenScope=''
+        if(form.isConnected){form.reset();autoGrowTextarea(form.elements.text)}
+        renderComposerBars()
+        await loadWaContactMessages(false)
+        notice('Arquivo enviado')
+      }catch(err){notice(err.message)}
+      return
+    }
+    const text=String(values.text||'').trim()
+    if(!text)return
+    try{
+      await act({action:'archiveSend',phone:sel.phone,name:sel.name||'',text,...(ghostMode?{unsigned:true}:{})})
+      emojiOpenScope=''
+      if(form.isConnected){form.reset();autoGrowTextarea(form.elements.text)}
+      const linked=state?.chats.find(c=>c.phone===sel.phone)
+      if(linked)openChat(linked.id)
+      else await loadWaContactMessages(false)
+      notice('Mensagem enviada')
     }catch(err){notice(err.message)}
     return
   }
@@ -2522,9 +3640,10 @@ document.addEventListener('submit',async e=>{
       const file=archivePendingFile
       const caption=String(values.text||'').trim()
       try{
-        await uploadMedia({phone:sel.phone,name:sel.name||'',file,caption,ptt:false})
+        await uploadMedia({phone:sel.phone,name:sel.name||'',file,caption,ptt:false,unsigned:ghostMode})
         archivePendingFile=null
-        if(form.isConnected)form.reset()
+        emojiOpenScope=''
+        if(form.isConnected){form.reset();autoGrowTextarea(form.elements.text)}
         renderComposerBars()
         renderArchiveDetail('bottom')
         notice('Arquivo enviado')
@@ -2534,8 +3653,9 @@ document.addEventListener('submit',async e=>{
     const text=String(values.text||'').trim()
     if(!text)return
     try{
-      await act({action:'archiveSend',phone:sel.phone,name:sel.name||'',text})
-      if(form.isConnected){form.reset();form.elements.text.focus()}
+      await act({action:'archiveSend',phone:sel.phone,name:sel.name||'',text,...(ghostMode?{unsigned:true}:{})})
+      emojiOpenScope=''
+      if(form.isConnected){form.reset();autoGrowTextarea(form.elements.text);form.elements.text.focus()}
       renderArchiveDetail('bottom')
       notice('Mensagem enviada')
     }catch(err){notice(err.message)}
@@ -2584,14 +3704,18 @@ document.addEventListener('submit',async e=>{
   if(action==='profile'){
     const cleanName=String(values.name||'').trim()
     const cleanJob=String(values.jobTitle||'').trim()
+    const cleanSig=String(values.signature||'').trim()
     const curPwd=String(values.currentPassword||'')
     const newPwd=String(values.newPassword||'')
     if(!cleanName){notice('Informe seu nome completo.');return}
-    if(/[\r\n*]/.test(cleanName+cleanJob)){
-      notice('Nome completo e função não podem conter asterisco (*) ou quebras de linha.')
+    if(cleanSig.length>160){notice('A assinatura deve ter no máximo 160 caracteres.');return}
+    if(/[\r\n*]/.test(cleanName+cleanJob+cleanSig)){
+      notice('Nome completo, função e assinatura não podem conter asterisco (*) ou quebras de linha.')
       return
     }
-    body={action:'profile',name:cleanName,jobTitle:cleanJob}
+    const autoSig=identityOf(cleanName,cleanJob)
+    const sigValue=cleanSig&&cleanSig!==autoSig?cleanSig:''
+    body={action:'profile',name:cleanName,jobTitle:cleanJob,signature:sigValue}
     if(newPwd){
       if(!curPwd){notice('Informe a senha atual para definir uma nova senha.');return}
       if(newPwd.length<8||newPwd.length>256){notice('A nova senha deve ter entre 8 e 256 caracteres.');return}
@@ -2602,12 +3726,16 @@ document.addEventListener('submit',async e=>{
   if(action==='user'){
     const cleanName=String(values.name||'').trim()
     const cleanJob=String(values.jobTitle||'').trim()
-    if(/[\r\n*]/.test(cleanName+cleanJob)){
-      notice('Nome completo e função não podem conter asterisco (*) ou quebras de linha.')
+    const cleanSig=String(values.signature||'').trim()
+    if(cleanSig.length>160){notice('A assinatura deve ter no máximo 160 caracteres.');return}
+    if(/[\r\n*]/.test(cleanName+cleanJob+cleanSig)){
+      notice('Nome completo, função e assinatura não podem conter asterisco (*) ou quebras de linha.')
       return
     }
+    const autoSig=identityOf(cleanName,cleanJob)
     body.name=cleanName
     body.jobTitle=cleanJob
+    body.signature=cleanSig&&cleanSig!==autoSig?cleanSig:''
     body.active=!!values.active
     delete body.sectorCheck
     if(body.role!=='admin'){
@@ -2618,7 +3746,7 @@ document.addEventListener('submit',async e=>{
     }
   }
   if(action==='start')body.phone=values.phone.replace(/\D/g,'')
-  if(action==='compose')body={action:mode,chatId,text:values.text,...(mode==='send'&&replyTarget?.id?{replyToId:replyTarget.id}:{})}
+  if(action==='compose')body={action:mode,chatId,text:values.text,...(mode==='send'&&replyTarget?.id?{replyToId:replyTarget.id}:{}),...(mode==='send'&&ghostMode?{unsigned:true}:{})}
   if(action==='transfer')body={action,chatId:id,sector:values.sector,ownerId:values.ownerId||null,note:String(values.note||'').trim(),service:String(values.service||'').trim(),priority:values.priority||'normal'}
   if(action==='release')body={action:'release',chatId:id,note:String(values.note||'').trim()}
   if(action==='declineTransfer')body={action:'declineTransfer',chatId:id,reason:String(values.reason||'').trim(),mode:values.mode||'queue'}
@@ -2639,7 +3767,8 @@ document.addEventListener('submit',async e=>{
       drafts.delete(chatId+':'+mode)
       replyTarget=null
       slashOpen=false
-      if(form.elements.text.value===values.text)form.reset()
+      emojiOpenScope=''
+      if(form.elements.text.value===values.text){form.reset();autoGrowTextarea(form.elements.text)}
       renderComposerBars()
       renderSlashMenu()
       $('#history').scrollTop=$('#history').scrollHeight
@@ -2651,6 +3780,11 @@ document.addEventListener('submit',async e=>{
       if(form.isConnected){
         form.elements.name.value=state?.me?.name||''
         form.elements.jobTitle.value=state?.me?.jobTitle||''
+        if(form.elements.signature){
+          const hasCustom=!!(state?.me?.signature&&state.me.signature.trim())
+          form.elements.signature.dataset.custom=hasCustom?'1':'0'
+          form.elements.signature.value=hasCustom?state.me.signature.trim():identityOf(state?.me?.name,state?.me?.jobTitle)
+        }
         form.elements.currentPassword.value=''
         form.elements.newPassword.value=''
         updateProfileSigPreview()

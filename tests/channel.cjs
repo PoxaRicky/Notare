@@ -301,3 +301,78 @@ test('mídia histórica valida assinatura, hash e limite antes de persistir',asy
   assert.equal(downloads.length,5)
   assert.equal(rows.find(r=>r.external==='5').recoverable,false)
 })
+
+test('histórico tenta LID após telefone e só limita após sucesso',async t=>{
+  const {channel,ev,sockets}=await setup(t,{onHistory:()=>{}})
+  ev.emit('connection.update',{connection:'open'})
+  const calls=[], sock=sockets[0]
+  sock.signalRepository.lidMapping.getLIDForPN=async id=>id===jid?'1@lid':undefined
+  sock.fetchMessageHistory=async (_,key)=>{
+    calls.push(key.remoteJid)
+    if(calls.length<4) throw Error('mock')
+  }
+  const row={phone,external:'a',direction:'out',at:100000}
+  await assert.rejects(channel.requestHistory(phone,row),/não retornou/)
+  await channel.requestHistory(phone,row)
+  await assert.rejects(channel.requestHistory(phone,row),/Aguarde um minuto/)
+  assert.deepEqual(calls,[jid,'1@lid',jid,'1@lid'])
+})
+
+test('histórico tenta telefone após LID de chat sem nome',async t=>{
+  const {channel,ev,sockets}=await setup(t,{onHistory:()=>{}})
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('chats.update',[{id:'1@lid'}])
+  await tick()
+  const calls=[]
+  sockets[0].fetchMessageHistory=async (_,key)=>{
+    calls.push(key.remoteJid)
+    if(key.remoteJid!==jid) throw Error('mock')
+  }
+  await channel.requestHistory(phone,{phone,external:'a',direction:'in',at:100000})
+  assert.deepEqual(calls,['1@lid',jid])
+})
+
+test('publica progresso até concluir a fila de importação',async t=>{
+  let release
+  const wait=new Promise(resolve=>{release=resolve}), rows=[]
+  const {ev,states}=await setup(t,{onHistory:async batch=>{
+    rows.push(...batch)
+    if(batch[0].external) await wait
+  }})
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('chats.upsert',[{id:jid,name:'Ana'}])
+  await tick()
+  assert.equal(rows[0].name,'Ana')
+  assert.equal(states.at(-1).syncedChats,1)
+  ev.emit('messaging-history.set',{chats:[{id:'5511999990001@s.whatsapp.net'}],messages:[msg('a'),msg('a')]})
+  await tick()
+  assert.equal(states.at(-1).syncing,true)
+  assert.equal(states.at(-1).lastSyncAt,null)
+  release()
+  await tick()
+  const state=states.at(-1)
+  assert.equal(state.syncing,false)
+  assert.equal(state.syncedChats,2)
+  assert.equal(state.syncedMessages,1)
+  assert.ok(state.lastSyncAt>0)
+})
+
+test('encaminha mensagem do celular uma vez e arquiva também ecos de texto e mídia',async t=>{
+  const rows=[]
+  const {ev,channel,sockets,receive,messages}=await setup(t,{onHistory:b=>rows.push(...b)})
+  ev.emit('connection.update',{connection:'open'})
+  await channel.send(phone,'oi')
+  sockets[0].sendMessage=async()=>({key:{id:'media'}})
+  await channel.sendMedia(phone,{data:Buffer.from('foto'),mime:'image/jpeg'})
+  const at=Date.now()
+  receive(...['sent','media','mobile','mobile'].map(id=>{
+    const m=msg(id)
+    m.key.fromMe=true
+    m.messageTimestamp=at
+    m.pushName='Eu'
+    return m
+  }))
+  await tick()
+  assert.deepEqual(messages,[{id:'mobile',phone,name:'',text:'oi',at,media:null,fromMe:true,fromPhone:true}])
+  assert.deepEqual(rows.map(r=>r.external),['sent','media','mobile'])
+})

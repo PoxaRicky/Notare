@@ -69,8 +69,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
          WHEN userId IS NULL THEN 'Atendimento automático' ELSE 'Equipe' END)
     WHERE authorName IS NULL`)
   for(const [table,fields] of Object.entries({
-    users:["sectors TEXT DEFAULT '[]'","availability TEXT DEFAULT 'available'","jobTitle TEXT DEFAULT ''"],
-    messages:["replyTo TEXT","authorJobTitle TEXT DEFAULT ''",'editedAt INTEGER','deletedAt INTEGER'],
+    users:["signature TEXT DEFAULT ''","sectors TEXT DEFAULT '[]'","availability TEXT DEFAULT 'available'","jobTitle TEXT DEFAULT ''"],
+    messages:["unsigned INTEGER DEFAULT 0","authorSignature TEXT DEFAULT ''","replyTo TEXT","authorJobTitle TEXT DEFAULT ''",'editedAt INTEGER','deletedAt INTEGER'],
     chats:["priority TEXT DEFAULT 'normal'","transferNote TEXT DEFAULT ''",'transferBy TEXT','transferAt INTEGER',
       'transferFromSector TEXT','transferFromOwnerId TEXT','pendingOwnerId TEXT','transferPending INTEGER DEFAULT 0']
   })){
@@ -82,7 +82,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   let wa={status:'offline',qr:null,error:null,typing:[]}, stopped=false
   const {createFlow,defaults,validate}=require('./flow.cjs')
   const flow=createFlow({db,get,all,run})
-  const archive=require('./archive.cjs').createArchive(db)
+  const archive=require('./archive.cjs').createArchive(db,historyChanged)
   const sectorList=()=>all('SELECT id,label FROM sectors ORDER BY ord')
   const sectorIds=()=>sectorList().map(s=>s.id)
   function userSectors(u){
@@ -94,8 +94,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const sync=()=>flow.sync(streams,sessions,id=>get("SELECT 1 FROM users WHERE id=? AND active=1 AND coalesce(availability,'available')='available'",id))
   const settings=()=>({...defaults,...(JSON.parse(get('SELECT value FROM config WHERE id=1')?.value||'null') ||
     {awayEnabled:false,awayText:'',start:'08:00',end:'17:00'})})
-  const users=()=>all('SELECT u.id,u.name,u.jobTitle,u.login,u.role,u.sectors,u.availability,u.active,p.updatedAt avatarAt FROM users u LEFT JOIN user_photos p ON p.userId=u.id')
-    .map(({avatarAt,...u})=>({...u,sectors:userSectors(u),availability:u.availability||"available",active:!!u.active,avatarUrl:avatarAt?'/api/user-photo/'+u.id+'?v='+avatarAt:null}))
+  const users=()=>all('SELECT u.id,u.name,u.jobTitle,u.signature,u.login,u.role,u.sectors,u.availability,u.active,p.updatedAt avatarAt FROM users u LEFT JOIN user_photos p ON p.userId=u.id')
+    .map(({avatarAt,...u})=>({...u,signature:u.signature||"",sectors:userSectors(u),availability:u.availability||"available",active:!!u.active,avatarUrl:avatarAt?'/api/user-photo/'+u.id+'?v='+avatarAt:null}))
   const session=id=>{
     const s=sessions.get(id)
     if(s?.until>Date.now()) return users().find(u=>u.active && u.id===s.id)
@@ -129,6 +129,12 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   }
   const audit=(uid,action,cid=null)=>run('INSERT INTO audit VALUES(?,?,?,?)',Date.now(),uid,action,cid)
   const visible=(u,c)=>u.role==='admin'||userSectors(u).includes(c.sector)
+  const privateToOther=(u,c)=>c.status==='open'&&!!c.ownerId&&c.ownerId!==u.id
+  const canAccessChat=(u,c)=>u.role==='admin'||(visible(u,c)&&!privateToOther(u,c)&&
+    !(c.status==='open'&&c.transferPending&&c.pendingOwnerId&&c.pendingOwnerId!==u.id))
+  function requireChat(u,c){
+    check(canAccessChat(u,c),403,privateToOther(u,c)?'Atendimento privado em andamento por outro funcionário':'Sem permissão')
+  }
   const chat=id=>get('SELECT * FROM chats WHERE id=?',str(id))
   const touch=id=>run('UPDATE chats SET updatedAt=? WHERE id=?',Date.now(),id)
   function internal(cid,text,u){
@@ -154,29 +160,34 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     flow.begin(c)
     return c
   }
-  function state(me,q=''){
-    expireTransfers()
-    if(!me) return {me:null,sectors:[],users:[],chats:[],shortcuts:[],settings:{},wa:{status:'offline',typing:[]},audit:[]}
-    const admin=me.role==='admin'
-    const normalize=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-    q=normalize(q.trim())
-    const rows=all('SELECT * FROM chats ORDER BY updatedAt DESC').filter(c=>visible(me,c))
-    const chats=rows.map(({awayAt,...c})=>{
-      c.transferPending=!!c.transferPending
-      flow.describe(c)
-      c.tags=JSON.parse(c.tags)
-      c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,status,media,external,replyTo,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
-        .map(m=>{
-          const media=JSON.parse(m.media)
-          return {...m,media,replyTo:JSON.parse(m.replyTo||"null"),canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
-        })
+  function describeWaiting(c,messages){
       c.waitingSince=null
-      for(const m of c.messages){
+      for(const m of messages){
         if(m.direction==='in')c.waitingSince??=m.at
         else if(m.direction==='out'&&m.status!=='failed')c.waitingSince=null
       }
       c.awaitingReply=c.status==='open'&&c.waitingSince!==null
-      if(!c.messages.length&&c.status==='open'&&!c.ownerId)c.waitingSince=c.createdAt
+      if(!messages.length&&c.status==='open'&&!c.ownerId)c.waitingSince=c.createdAt
+  }
+  function state(me,q=''){
+    expireTransfers()
+    if(!me) return {me:null,sectors:[],users:[],chats:[],allActive:[],shortcuts:[],settings:{},wa:{status:'offline',typing:[]},audit:[]}
+    const admin=me.role==='admin'
+    const normalize=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    q=normalize(q.trim())
+    const ordered=all('SELECT * FROM chats ORDER BY updatedAt DESC')
+    const rows=ordered.filter(c=>canAccessChat(me,c))
+    const chats=rows.map(({awayAt,...c})=>{
+      c.privateToOther=!!c.ownerId&&c.ownerId!==me.id
+      c.transferPending=!!c.transferPending
+      flow.describe(c)
+      c.tags=JSON.parse(c.tags)
+      c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,unsigned,status,media,external,replyTo,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
+        .map(m=>{
+          const media=JSON.parse(m.media)
+          return {...m,unsigned:!!m.unsigned,media,replyTo:JSON.parse(m.replyTo||"null"),canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
+        })
+      describeWaiting(c,c.messages)
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
       return c
     }).filter(c=>!q||[c.name,c.service,c.legacyProtocol,...c.protocols.map(p=>p.protocol),c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
@@ -189,10 +200,30 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     }
     const staff=users().map(u=>({...u,login:admin||u.id===me.id?u.login:'',online:u.active&&online.has(u.id),
       ...get("SELECT count(*) FILTER(WHERE ownerId=?) openChats,count(*) FILTER(WHERE transferPending=1 AND pendingOwnerId=?) pendingTransfers FROM chats WHERE status='open'",u.id,u.id)}))
-    return {me:staff.find(u=>u.id===me.id),sectors:sectorList(),ranking:flow.ranking(),users:staff,chats,
+    const names=new Map(staff.map(u=>[u.id,u.name]))
+    const details=new Map(chats.map(c=>[c.id,c]))
+    const allActive=ordered.filter(c=>c.status==='open').map(c=>{
+      const {id,phone,name,sector,ownerId,pendingOwnerId,protocol,updatedAt}=c
+      const d=details.get(id)||c
+      if(d===c){
+        d.service=get('SELECT service FROM cycles WHERE chatId=? ORDER BY id DESC LIMIT 1',id)?.service||''
+        describeWaiting(d,all('SELECT at,direction,status FROM messages WHERE chatId=? ORDER BY at,rowid',id))
+      }
+      return {id,phone,name,sector,ownerId,ownerName:names.get(ownerId)||'',pendingOwnerId,
+        pendingOwnerName:names.get(pendingOwnerId)||'',transferPending:!!c.transferPending,service:d.service,
+        priority:c.priority||'normal',protocol,updatedAt,waitingSince:d.waitingSince,awaitingReply:d.awaitingReply,
+        privateToOther:!!ownerId&&ownerId!==me.id,canOpen:canAccessChat(me,c)}
+    })
+    return {allActive,me:staff.find(u=>u.id===me.id),sectors:sectorList(),ranking:flow.ranking(),users:staff,chats,
       shortcuts:all('SELECT * FROM shortcuts').filter(c=>visible(me,c)),settings:settings(),
       wa:{...wa,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
       audit:admin?all('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500'):[]}
+  }
+  let historyTimer
+  function historyChanged(){
+    if(stopped)return
+    clearTimeout(historyTimer)
+    historyTimer=setTimeout(()=>broadcast(),800)
   }
   const channel=createChannel({dir:path.join(home,'session'),onMessage,
     onHistory:batch=>{
@@ -204,20 +235,26 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     onStatus(update){
       if(stopped)return
       const {status=wa.status,qr=null,error=null,typing=wa.typing}=update
-      wa={status,qr,error,typing:Array.from(typing||[])}
+      const {syncing=wa.syncing,syncedChats=wa.syncedChats,syncedMessages=wa.syncedMessages,lastSyncAt=wa.lastSyncAt}=update
+      wa={status,qr,error,typing:Array.from(typing||[]),syncing:!!syncing,syncedChats,syncedMessages,lastSyncAt}
       broadcast()
     },
     onReceipt({id,status}){
       if(stopped)return
       if(run("UPDATE messages SET status=? WHERE direction='out' AND external=?",status,id).changes) broadcast()
     }})
-  const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,visible,userSectors,audit,broadcast})
+  const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,requireChat,isSyncing:()=>wa.syncing,userSectors,audit,broadcast})
   const modifying=new Set()
   const deletableMsg=(u,m,c)=>m.direction==='out'&&!!m.external&&
     !m.deletedAt&&!['pending','failed'].includes(m.status)&&
     (m.userId===u.id||(!m.userId&&(u.role==='admin'||c?.ownerId===u.id)))
   const editableMsg=(u,m,c)=>deletableMsg(u,m,c)&&!m.media
   const identity=(name,title)=>[name,title].filter(Boolean).join(' - ').replace(/[\r\n]+/g,' ')
+  const userSignature=u=>u?.signature?.trim()||identity(u?.name,u?.jobTitle)
+  function validateSignature(value){
+    check(typeof value==='string'&&value.length<=160&&!/[\r\n*]/.test(value))
+    return value.trim()
+  }
   function signed(author,title,body){
     const signature='*'+identity(author,title)+':*\n'
     let text=body.replaceAll('\r\n','\n')
@@ -227,13 +264,14 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   }
   async function modify(u,b){
     const c=chat(b.chatId)
-    check(c,404);permit(visible(u,c))
+    check(c,404);requireChat(u,c)
     const m=get('SELECT * FROM messages WHERE id=? AND chatId=?',str(b.messageId),c.id)
     check(m,404)
     const edit=b.action==='editMessage'
     permit(edit?editableMsg(u,m,c):deletableMsg(u,m,c))
     conflict(!modifying.has(m.id))
-    const change=edit?signed(m.authorName,m.authorJobTitle,str(b.text,8192)):null
+    const text=edit?str(b.text,8192):''
+    const change=m.unsigned?{text,wire:text}:signed(m.authorSignature||identity(m.authorName,m.authorJobTitle),'',text)
     const event=b.action+' '+m.id
     modifying.add(m.id)
     try{
@@ -257,11 +295,11 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       })
     }finally{modifying.delete(m.id)}
   }
-  function resolveArchiveTarget(u,phone,fallbackName=''){
+  function resolveArchiveTarget(u,phone,fallbackName='',media=false){
     const cleanPhone=phoneOf(phone)
     let c=get('SELECT * FROM chats WHERE phone=?',cleanPhone)
     if(c){
-      permit(visible(u,c))
+      requireChat(u,c)
       if(c.status==='closed'){
         transaction(()=>{
           flow.begin(c)
@@ -271,14 +309,14 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         })
         return chat(c.id)
       }
-      conflict(c.ownerId&&!c.transferPending,'Assuma ou aceite a conversa antes de enviar')
+      conflict((c.ownerId||(media&&u.role==='admin'))&&!c.transferPending,'Assuma ou aceite a conversa antes de enviar')
       permit(u.role==='admin'||c.ownerId===u.id)
       return c
     }
     permit(u.role==='admin')
     const knownName=get('SELECT name FROM wa_names WHERE phone=?',cleanPhone)?.name||String(fallbackName||'').trim().slice(0,120)
     transaction(()=>{
-      c=open(cleanPhone,knownName,'triagem',u.id)
+      c=open(cleanPhone,knownName,'triagem',null)
       audit(u.id,'start',c.id)
     })
     return chat(c.id)
@@ -294,28 +332,30 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     return quote(ref)
   }
   const quoted=m=>({quoted:{external:m.external,fromMe:m.direction==='out',text:m.text}})
-  async function deliverMedia(c,{data,mime,name,caption='',ptt=false,replyToMeta=null},uid){
+  async function deliverMedia(c,{data,mime,name,caption='',ptt=false,unsigned=false,replyToMeta=null},uid){
     check(typeof channel.sendMedia==='function',501,'Envio de mídia indisponível no canal')
     check(Buffer.isBuffer(data)&&data.length>0&&data.length<=10485760,400,'Arquivo inválido ou acima de 10 MiB')
     const id=uuid(), mediaId=uuid()
-    const {name:author,jobTitle}=get('SELECT name,jobTitle FROM users WHERE id=?',uid)
+    const u=get('SELECT name,jobTitle,signature FROM users WHERE id=?',uid)
+    const {name:author,jobTitle}=u
     const rawMime=String(mime||'application/octet-stream').trim().toLowerCase()
     const baseMime=rawMime.split(';')[0].trim()
     const cleanName=String(name||'arquivo').replace(/[\\/\r\n\x00-\x1f]/g,'_').slice(0,200)||'arquivo'
     const cleanCaption=String(caption||'').replaceAll('\r\n','\n').trim().slice(0,4096)
-    const sig='*'+identity(author,jobTitle)+':*'
-    const wireCaption=cleanCaption?sig+'\n'+cleanCaption:sig
+    const authorSignature=unsigned?'':userSignature(u)
+    const sig='*'+authorSignature+':*'
+    const wireCaption=unsigned?cleanCaption:cleanCaption?sig+'\n'+cleanCaption:sig
     const isAudio=baseMime.startsWith('audio/')
     const mediaMeta={id:mediaId,name:cleanName,mime:baseMime||'application/octet-stream',size:data.length}
     transaction(()=>{
       run('INSERT INTO media VALUES(?,?,?)',mediaId,c.id,data)
-      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,replyTo) VALUES(?,?,?,'out',?,?,'pending',?,NULL,?,?,?)",
-        id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle,replyToMeta?JSON.stringify(replyToMeta):null)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,unsigned,authorSignature,replyTo) VALUES(?,?,?,'out',?,?,'pending',?,NULL,?,?,?,?,?)",
+        id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle,+unsigned,authorSignature,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,'sendMedia',c.id)
     })
     let external
     try{
-      if(isAudio){
+      if(isAudio&&!unsigned){
         try{await channel.send(c.phone,cleanCaption?sig+'\n'+cleanCaption:sig+'\nÁudio')}catch{}
       }
       external=await channel.sendMedia(c.phone,{data,mime:rawMime,name:cleanName,caption:isAudio?'':wireCaption,ptt:!!ptt,...(replyToMeta?.external?quoted(replyToMeta):{})})
@@ -327,12 +367,16 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     })
     check(external,502,'Falha no envio do anexo')
   }
-  async function deliver(c,text,uid,action,replyToMeta=null){
+  async function deliver(c,text,uid,action,replyToMeta=null,opts={}){
     const id=uuid()
-    const {name:author,jobTitle}=uid?get('SELECT name,jobTitle FROM users WHERE id=?',uid):{name:'Atendimento automático',jobTitle:''}
-    const message=signed(author,jobTitle,text)
+    const u=uid?get('SELECT name,jobTitle,signature FROM users WHERE id=?',uid):{name:'Atendimento automático',jobTitle:''}
+    const {name:author,jobTitle}=u
+    const unsigned=!!uid&&opts.unsigned===true
+    const authorSignature=unsigned?'':userSignature(u)
+    const clean=text.replaceAll('\r\n','\n')
+    const message=unsigned?{text:clean,wire:clean}:u.signature?.trim()?signed(authorSignature,'',clean):signed(author,jobTitle,clean)
     transaction(()=>{
-      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,replyTo) VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle,replyToMeta?JSON.stringify(replyToMeta):null)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,unsigned,authorSignature,replyTo) VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?,?,?,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle,+unsigned,authorSignature,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,action,c.id)
     })
     let external
@@ -357,16 +401,17 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     try{await task}catch{}finally{pending.delete(task)}
   }
   async function onMessage(m){
-    if(stopped||m.fromMe)return
+    if(stopped||(m.fromMe&&!m.fromPhone))return
     let reply
     transaction(()=>{
       const phone=phoneOf(m.phone), external=str(m.id,512)
-      if(get("SELECT 1 FROM messages WHERE direction='in' AND external=?",external))return
+      if(get('SELECT 1 FROM messages WHERE direction=? AND external=?',m.fromMe?'out':'in',external))return
       let c=get('SELECT * FROM chats WHERE phone=?',phone)
-      if(flow.survey(c,external,m.media?'':String(m.text||'')))return
+      if(m.fromMe&&!c)return
+      if(!m.fromMe&&flow.survey(c,external,m.media?'':String(m.text||'')))return
       const first=!c||c.status==='closed'
       if(!c)c=open(phone,String(m.name||'').slice(0,120),'triagem',null)
-      if(c.status==='closed'){
+      if(!m.fromMe&&c.status==='closed'){
         flow.begin(c)
         resetTransfer(c.id)
         run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL WHERE id=?",c.id)
@@ -382,6 +427,12 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       const ref=q?.external&&get('SELECT * FROM messages WHERE chatId=? AND external=? ORDER BY direction=? DESC LIMIT 1',c.id,String(q.external),q.fromMe?'out':'in')
       const meta=ref?quote(ref):q?{id:null,external:q.external||null,authorName:q.fromMe?'Equipe':c.name,
         text:String(q.text||'').slice(0,240),direction:q.fromMe?'out':'in'}:null
+      if(m.fromMe){
+        run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,replyTo,unsigned) VALUES(?,?,?,'out',?,NULL,'sent',?,?,'WhatsApp (Aparelho)',?,1)",
+          uuid(),c.id,at,text,JSON.stringify(media),external,meta?JSON.stringify(meta):null)
+        touch(c.id)
+        return
+      }
       run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,replyTo) VALUES(?,?,?,'in',?,NULL,'received',?,?,?,?)",uuid(),c.id,at,text,JSON.stringify(media),external,c.name,meta?JSON.stringify(meta):null)
       touch(c.id)
       const s=settings()
@@ -445,14 +496,14 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     }
     if(a==='history'){
       const c=chat(b.chatId)
-      check(c,404);permit(visible(u,c))
-      try{await channel.requestHistory(c.phone,archive.oldest(c.phone))}catch{check(false,502,'Falha no histórico')}
+      check(c,404);requireChat(u,c)
+      try{await channel.requestHistory(c.phone,archive.oldest(c.phone))}catch(err){check(false,502,err?.message||'Falha ao solicitar histórico ao WhatsApp')}
       return sid
     }
     if(a==='send'){
       const c=owned(u,b.chatId)
       check(wa.status==='online',503,'WhatsApp desconectado')
-      const task=deliver(c,str(b.text,8192),u.id,a,replyMeta(c.id,b.replyToId))
+      const task=deliver(c,str(b.text,8192),u.id,a,replyMeta(c.id,b.replyToId),{unsigned:!!b.unsigned})
       pending.add(task)
       try{await task}finally{pending.delete(task)}
       return sid
@@ -461,7 +512,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       check(wa.status==='online',503,'WhatsApp desconectado')
       const text=str(b.text,8192)
       const c=resolveArchiveTarget(u,b.phone,b.name||'')
-      const task=deliver(c,text,u.id,'send')
+      const task=deliver(c,text,u.id,'send',null,{unsigned:!!b.unsigned})
       pending.add(task)
       try{await task}finally{pending.delete(task)}
       return sid
@@ -486,6 +537,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         u=session(sid); check(u,401)
       }
       transaction(()=>{
+        if(b.signature!==undefined)run('UPDATE users SET signature=? WHERE id=?',validateSignature(b.signature),u.id)
         if(newDigest){
           run('UPDATE users SET name=?,jobTitle=?,salt=?,hash=? WHERE id=?',name,jobTitle,newSalt,newDigest,u.id)
           for(const [key,s] of sessions)if(s.id===u.id&&key!==sid)sessions.delete(key)
@@ -560,7 +612,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         run(`INSERT INTO users(id,name,login,role,active,salt,hash,jobTitle) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
           name=excluded.name,jobTitle=excluded.jobTitle,login=excluded.login,role=excluded.role,active=excluded.active,salt=excluded.salt,hash=excluded.hash`,
           id,name,login,role,+b.active,salt||old.salt,digest||old.hash,jobTitle)
-        run('UPDATE users SET sectors=? WHERE id=?',JSON.stringify(list),id)
+        const signature=b.signature===undefined?(old?.signature??''):validateSignature(b.signature)
+        run('UPDATE users SET sectors=?,signature=? WHERE id=?',JSON.stringify(list),signature,id)
         for(const c of all("SELECT id,sector FROM chats WHERE status='open' AND (ownerId=? OR pendingOwnerId=?)",id,id))
           if(!b.active||!visible({role,sectors:list},c))
             run('UPDATE chats SET ownerId=NULL,pendingOwnerId=NULL,updatedAt=? WHERE id=?',Date.now(),c.id)
@@ -587,13 +640,26 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
           conflict(!get('SELECT 1 FROM shortcuts WHERE sector=? AND key=? AND id<>?',s.sector,key,id),'Atalho em uso')
           run('INSERT OR REPLACE INTO shortcuts VALUES(?,?,?,?)',id,s.sector,key,str(s.text,8192))
         }
+      } else if(a==='openWhatsapp'){
+        const phone=phoneOf(b.phone)
+        const existing=get('SELECT * FROM chats WHERE phone=?',phone)
+        if(existing){
+          requireChat(u,existing)
+          cid=existing.id
+        }else{
+          permit(admin||userSectors(u).includes('triagem'))
+          const name=get('SELECT name FROM wa_names WHERE phone=?',phone)?.name||str(b.name??'',120,true)||phone
+          cid=open(phone,name,'triagem',null).id
+        }
       } else if(a==='start'){
         const phone=phoneOf(b.phone)
         conflict(!get('SELECT 1 FROM chats WHERE phone=?',phone),'Contato já cadastrado')
-        cid=open(phone,str(b.name??'',120,true),admin?'triagem':u.role,u.id).id
+        cid=open(phone,str(b.name??'',120,true),admin?'triagem':u.role,null).id
       } else {
         const c=chat(b.chatId)
-        check(c,404,'Conversa não encontrada');permit(visible(u,c));cid=c.id
+        check(c,404,'Conversa não encontrada')
+        if(a==='claim')permit(visible(u,c));else requireChat(u,c)
+        cid=c.id
         if(a==='claim'){
           permit(!c.pendingOwnerId||c.pendingOwnerId===u.id)
           conflict(run("UPDATE chats SET pendingOwnerId=NULL,transferPending=0,ownerId=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,cid).changes)
@@ -693,7 +759,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   function owned(u,id){
     const c=chat(id)
     check(c,404,'Conversa não encontrada')
-    permit(visible(u,c)&&(u.role==='admin'||c.ownerId===u.id))
+    requireChat(u,c)
+    permit(u.role==='admin'||c.ownerId===u.id)
     conflict(c.status==='open'&&!c.transferPending,'Atendimento encerrado ou aguardando aceite')
     return c
   }
@@ -746,13 +813,13 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         let size=0
         for await(const chunk of req){size+=chunk.length;check(size<=10485760,413,'Arquivo acima do limite de 10 MiB');chunks.push(chunk)}
         check(size>0,400,'Arquivo vazio')
-        const c=chatIdParam?owned(u,chatIdParam):resolveArchiveTarget(u,phoneParam,searchParams.get('name')||'')
+        const c=chatIdParam?owned(u,chatIdParam):resolveArchiveTarget(u,phoneParam,searchParams.get('name')||'',true)
         const decodeHeader=h=>{try{return h?decodeURIComponent(String(h)):''}catch{return ''}}
         const mime=String(req.headers['content-type']||'application/octet-stream').slice(0,120)
         const name=decodeHeader(req.headers['x-file-name']).slice(0,200)||'arquivo'
         const caption=decodeHeader(req.headers['x-caption']).slice(0,4096)
         const ptt=req.headers['x-ptt']==='1'
-        const task=deliverMedia(c,{data:Buffer.concat(chunks),mime,name,caption,ptt,replyToMeta:replyMeta(c.id,req.headers['x-reply-to'])},u.id)
+        const task=deliverMedia(c,{data:Buffer.concat(chunks),mime,name,caption,ptt,unsigned:req.headers['x-unsigned']==='1',replyToMeta:replyMeta(c.id,req.headers['x-reply-to'])},u.id)
         pending.add(task)
         try{await task}finally{pending.delete(task)}
         return json(200,state(session(sid)))
@@ -779,7 +846,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         }
         if(p==='/api/history'||p==='/api/photo'){
           const c=chat(searchParams.get('chatId'))
-          check(c,404);permit(visible(u,c))
+          check(c,404);requireChat(u,c)
           if(p==='/api/history'){
             let page
             try{page=archive.page(c.phone,searchParams.get('before'),100)}
@@ -791,7 +858,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
           let image
           try{image=await channel.profilePhoto?.(c.phone)}catch{}
           const viewer=session(sid)
-          check(viewer,401);permit(visible(viewer,chat(c.id)))
+          check(viewer,401);requireChat(viewer,chat(c.id))
           if(!Buffer.isBuffer(image?.data)||!/^image\/(jpeg|png|webp|gif)$/.test(image.mime)){
             res.writeHead(204);return res.end()
           }
@@ -816,7 +883,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const match=p.match(/^\/api\/media\/([\da-f-]+)$/)
         check(match,404)
         const row=get('SELECT chatId FROM media WHERE id=?',match[1])
-        check(row,404);permit(visible(u,chat(row.chatId)))
+        check(row,404);requireChat(u,chat(row.chatId))
         const msgRow=get("SELECT media FROM messages WHERE chatId=? AND json_extract(media,'$.id')=?",row.chatId,match[1])
         check(msgRow?.media,404)
         const m=JSON.parse(msgRow.media)
@@ -851,6 +918,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     await new Promise(resolve=>server.close(resolve))
     await Promise.allSettled([...pending])
     stopped=true
+    clearTimeout(historyTimer)
     try{await channel.close()}finally{db.close()}
   }
   return server

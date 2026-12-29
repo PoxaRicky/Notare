@@ -1,7 +1,7 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
 
-function createArchive(db) {
+function createArchive(db,onChange=()=>{}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS wa_archive(
       id TEXT PRIMARY KEY, phone TEXT NOT NULL, external TEXT NOT NULL,
@@ -114,14 +114,14 @@ function createArchive(db) {
 
   function ingest(batch) {
     if (!Array.isArray(batch) || batch.length > 250) throw new RangeError('Lote de histórico inválido')
-    let count = 0
+    let count = 0, named = false
     const jobs = []
     db.exec('SAVEPOINT wa_import')
     try {
       for (const row of batch) {
         const { phone, external = row?.id, at, direction, text, kind = 'text' } = row || {}
         if (typeof row?.name==='string' && row.name.trim() && typeof phone==='string' && /^[1-9]\d{6,14}$/.test(phone))
-          saveName.run(phone,row.name.trim().slice(0,160),row.contact?2:1)
+          named = !!saveName.run(phone,row.name.trim().slice(0,160),row.contact?2:1).changes || named
         if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) ||
             typeof external !== 'string' || !external.trim() || external.length > 512 ||
             !Number.isSafeInteger(at) || at <= 0 || !['in','out'].includes(direction) ||
@@ -136,7 +136,8 @@ function createArchive(db) {
       }
       db.exec('RELEASE wa_import')
       jobs.sort((a,b)=>b[4]-a[4])
-      for (const job of jobs) schedule(...job)
+      for (const job of jobs) schedule(...job).then(saved=>{if(saved)onChange()})
+      if(count||named)onChange()
       return count
     } catch (err) {
       db.exec('ROLLBACK TO wa_import; RELEASE wa_import')
@@ -177,20 +178,22 @@ function createArchive(db) {
   }
   const chats = live && has('chats','sector') && has('chats','name')
     ? 'chats' : '(SELECT NULL phone,NULL name,NULL sector,NULL id)'
+  const privacy = has('chats','transferPending') ? `AND (? IS NULL OR c.status<>'open' OR
+      ((c.ownerId IS NULL OR c.ownerId=?) AND (NOT c.transferPending OR c.pendingOwnerId IS NULL OR c.pendingOwnerId=?)))` : ''
   const index = db.prepare(`WITH ranked AS (
       SELECT a.phone,a.at,a.text,a.id,c.id chatId,coalesce(nullif(c.name,c.phone),n.name,a.phone) name,
         row_number() OVER(PARTITION BY a.phone ORDER BY a.at DESC,a.id DESC) rn,
         max(CASE WHEN ?<>'' THEN instr(${foldSql}(a.text),?) ELSE 0 END) OVER(PARTITION BY a.phone) hits
       FROM ${source} a LEFT JOIN ${chats} c ON c.phone=a.phone LEFT JOIN wa_names n ON n.phone=a.phone
-      WHERE ? IS NULL OR c.sector IN (SELECT value FROM json_each(?)))
+      WHERE (? IS NULL OR c.sector IN (SELECT value FROM json_each(?))) ${privacy})
     SELECT phone,name,chatId,at lastAt,substr(text,1,160) preview,id FROM ranked
     WHERE rn=1 AND (?='' OR hits OR instr(${foldSql}(name),?) OR instr(phone,?))
     ORDER BY lastAt DESC,phone LIMIT ? OFFSET ?`)
   const available = db.prepare('SELECT name FROM wa_files WHERE id=? AND data IS NOT NULL')
-  function list(q='',offset=0,limit=50,sector=null) {
+  function list(q='',offset=0,limit=50,sector=null,viewer=null) {
     const term = searchTerm(q), digits = q.replace(/\D/g,''), size=Math.min(50,Math.max(1,Number(limit)||50))
     const phoneTerm = digits.length >= 4 && /^[+()\d.\s-]+$/.test(q.trim()) ? digits : term
-    const rows = index.all(term,term,sector===null?null:1,JSON.stringify(Array.isArray(sector)?sector:[sector]),term,term,phoneTerm,size+1,offset)
+    const rows = index.all(term,term,sector===null?null:1,JSON.stringify(Array.isArray(sector)?sector:[sector]),...(privacy?[viewer,viewer,viewer]:[]),term,term,phoneTerm,size+1,offset)
     const contacts = rows.slice(0,size).map(({id,...c})=>{
       if (available.get(id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
       return c
