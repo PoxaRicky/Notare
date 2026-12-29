@@ -4,6 +4,10 @@ Sistema de atendimento e controle de fluxo de conversas para o **Tabelionato de 
 
 ## Atendimento multiusuário · piloto
 
+Para o ensaio isolado no Windows execute `npm ci --ignore-scripts` e abra **Testar-Atendimento.cmd**. Use [a porta 8788](http://127.0.0.1:8788). O banco e a sessão ficam em `%LOCALAPPDATA%\Notare\piloto-multi`. Mantenha o terminal aberto durante o teste. A conta vinculada pode receber mensagens de múltiplos números. Use uma conta dedicada.
+
+O modo **Iniciar-Equipe.cmd** requer configuração local prévia de rede e certificado. Consulte [Windows](deploy/WINDOWS.md). Para uma instalação local comum siga abaixo.
+
 Use Node.js 22.23 ou mais recente. No Windows abra **Iniciar-Atendimento.cmd**. Pelo terminal execute:
 
 ```bash

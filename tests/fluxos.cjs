@@ -26,7 +26,7 @@ async function connect(profile,local='') {
   let seq = 0;
   socket.onmessage = event => {
     const {id, result, error, method, params} = JSON.parse(event.data);
-    if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.text);
+    if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     if (method === 'Network.requestWillBeSent' && /^(https?|wss?):/.test(params.request.url) &&
         (!local||new URL(params.request.url).origin!==new URL(local).origin))
       errors.push('Tentativa de conexão externa');
@@ -45,13 +45,14 @@ async function connect(profile,local='') {
       socket.send(JSON.stringify({id, method, params, sessionId}));
     });
   }
-  async function tab() {
+  async function tab(viewport) {
     const {targetId} = await call('Target.createTarget', {url:'about:blank', width:1600, height:950, newWindow:true});
     const {sessionId} = await call('Target.attachToTarget', {targetId, flatten:true});
     const send = (method, params) => call(method, params, sessionId);
     await send('Network.enable');
     await send('Network.setBlockedURLs', {urls:local?['https:*','ws:*','wss:*']:['http:*','https:*','ws:*','wss:*']});
     await send('Runtime.enable');
+    if (viewport) await send('Emulation.setDeviceMetricsOverride',viewport);
     await send('Page.navigate', {url:local||url});
     async function evaluate(expression) {
       const {result, exceptionDetails} = await send('Runtime.evaluate', {expression, returnByValue:true});

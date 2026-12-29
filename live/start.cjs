@@ -4,8 +4,18 @@ const {createInterface}=require('node:readline/promises')
 const {Writable}=require('node:stream')
 
 async function start(){
+  const pilot=process.argv.includes('--piloto')
+  const team=process.argv.includes('--equipe')?require('../deploy/windows.cjs').configuration():null
+  const options=team?.options||{}
+  const port=team?.port||(pilot?8788:8787)
+  if(pilot){
+    process.env.NOTARE_HOME=require('node:path').join(process.env.LOCALAPPDATA||require('node:os').homedir(),'Notare','piloto-multi')
+    delete process.env.NOTARE_ORIGIN
+    delete process.env.NOTARE_ADMIN_PASSWORD
+    console.log('PILOTO - use apenas numeros de teste. Login: admin')
+  }
   let server
-  try {server=createServer()} catch(error){
+  try {server=createServer(options)} catch(error){
     if(!process.stdin.isTTY || !error.message.includes('Defina NOTARE_ADMIN_PASSWORD')) throw error
     const output=new Writable({write(chunk,encoding,done){done()}})
     const input=createInterface({input:process.stdin,output,terminal:true,historySize:0})
@@ -16,7 +26,7 @@ async function start(){
       process.stdout.write('\nConfirme a senha: ')
       if(await input.question('')!==adminPassword || adminPassword.length<12 || adminPassword.length>256)
         throw Error('Verifique o tamanho e a confirmação da senha.')
-      server=createServer({adminPassword})
+      server=createServer({...options,adminPassword})
     } finally {
       input.close()
       process.stdin.setRawMode(false)
@@ -25,11 +35,19 @@ async function start(){
     }
   }
   delete process.env.NOTARE_ADMIN_PASSWORD
-  server.listen(8787,'127.0.0.1',()=>console.log('Notare · '+(process.env.NOTARE_ORIGIN||'http://127.0.0.1:8787')))
+  let timer
+  if(team)server.prependListener('connection',socket=>{
+    if(!socket.remoteAddress||!team.allowed.check(socket.remoteAddress))socket.destroy()
+  })
+  server.listen(port,team?.ip||'127.0.0.1',()=>{
+    console.log('Notare · '+(options.origin||process.env.NOTARE_ORIGIN||'http://127.0.0.1:'+port))
+    if(team) timer=team.schedule()
+  })
   let closing=false
   function stop(){
     if(closing)return
     closing=true
+    clearInterval(timer)
     if(process.stdin.isTTY){
       process.stdin.setRawMode(false)
       process.stdin.pause()

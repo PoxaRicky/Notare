@@ -19,6 +19,24 @@ const {
 
 const BACKUP_CLI = path.join(__dirname, '..', 'deploy', 'backup.cjs')
 
+test('Servidor da equipe cria uma cópia diária mesmo após reinício',async t=>{
+  const home=makeTempDir('notare-daily-')
+  const {daily}=require('../deploy/windows.cjs')
+  const server=createServer({home,adminPassword:'temporaria-12345',createChannel:makeMockChannel().createChannel})
+  t.after(async()=>{
+    await server.shutdown()
+    fs.rmSync(home,{recursive:true,force:true})
+  })
+  await listen(server)
+  assert.equal(await daily(home),true)
+  assert.equal(await daily(home),false)
+  const [copy]=listBackups(path.join(home,'backups'))
+  const yesterday=new Date(Date.now()-86400000)
+  fs.utimesSync(copy.file,yesterday,yesterday)
+  assert.equal(await daily(home),true)
+  assert.equal(listBackups(path.join(home,'backups')).length,2)
+})
+
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 }

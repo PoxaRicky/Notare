@@ -42,10 +42,9 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
     {windowsHide:true,stdio:'ignore'})
   exited=once(child,'exit')
   cdp=await connect(profile,base)
-  const {run}=await cdp.tab()
-  if(mobile)await run(`const frame=document.createElement("iframe")
-    frame.style.border="none";frame.width=390;frame.height=800;frame.src="/";document.body.replaceChildren(frame)`)
-  await run(`window.panel=${mobile?"frame.contentWindow":"window"}
+  const {run}=await cdp.tab(mobile?{width:390,height:800,deviceScaleFactor:1,mobile:true}:undefined)
+  if(mobile)assert.equal(await run('window.innerWidth'),390)
+  await run(`window.panel=window
     window.el=q=>panel.document.querySelector(q)
     window.visible=q=>!!el(q)?.getClientRects().length
     window.click=q=>{if(!visible(q))throw Error('Controle ausente '+q);el(q).click()}

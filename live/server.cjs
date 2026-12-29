@@ -24,7 +24,7 @@ function password(value) {
   return value
 }
 function createServer({home=process.env.NOTARE_HOME || path.join(require('node:os').homedir(),'.notare'),
-  origin=process.env.NOTARE_ORIGIN, adminPassword=process.env.NOTARE_ADMIN_PASSWORD,
+  origin=process.env.NOTARE_ORIGIN, adminPassword=process.env.NOTARE_ADMIN_PASSWORD,tls,
   createChannel=require('./channel.cjs').createChannel}={}) {
   if(origin) check(new URL(origin).origin===origin && origin.startsWith('https://'),400,'NOTARE_ORIGIN deve ser uma origem HTTPS')
   home=path.resolve(home)
@@ -176,7 +176,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   }
   async function action(b,sid,res){
     const a=str(b.action),secure=origin?'; Secure':''
-    const cookie=(id,age)=>res.setHeader('Set-Cookie','notare='+id+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure)
+    const cookie=(id,age)=>res.setHeader('Set-Cookie',cookieName()+'='+id+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure)
     if(a==='login'){
       const login=str(b.login,64).toLowerCase()
       const attempt=attempts.get(login)||{count:0,until:Date.now()+60000}
@@ -303,7 +303,9 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     conflict(c.status==='open')
     return c
   }
-  const server=http.createServer(async(req,res)=>{
+  const server=tls?require('node:https').createServer(tls):http.createServer()
+  function cookieName(){return !origin&&server.address().port===8788?'notare_piloto':'notare'}
+  server.on('request',async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'")
@@ -317,7 +319,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(req.headers.origin||req.method==='POST')permit(req.headers.origin===expected)
       permit(req.headers['sec-fetch-site']!=='cross-site')
       const {pathname:p,searchParams}=new URL(req.url,expected)
-      let sid=req.headers.cookie?.match(/(?:^|;\s*)notare=([\da-f-]+)/)?.[1]
+      let sid=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName()+'='))?.split('=')[1]
       if(req.method==='POST'&&p==='/api/action'){
         check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415)
         const chunks=[]
