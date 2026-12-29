@@ -1,4 +1,4 @@
-/* Notare · Estilos do Painel Inicial e Ranking da Equipe. Autor: Henrique (@PoxaRicky) */
+/* Notare · Painel Inicial e Ranking da Equipe · Henrique (@PoxaRicky) · MIT */
 
 .nt-tools {
   --nt-bg: var(--soft, #f5f6f8);
@@ -538,8 +538,77 @@ html.night .nt-tools {
   font-size: 11px;
   font-weight: 600;
   color: var(--nt-sub);
+}
+
+.nt-urgent { background: var(--nt-err-bg); color: var(--nt-err-ink); }
+.nt-legal { background: var(--nt-warn-bg); color: var(--nt-warn-ink); }
+.nt-service-tag {
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: var(--nt-soft);
+  color: var(--nt-sub);
+  font-size: 11px;
+}
+
+.nt-sup-card { font-size: 12px; }
+.nt-sup-card h4 { margin: 14px 0 6px; font-size: 13px; }
+.nt-sup-card p, .nt-sup-info span { color: var(--nt-sub); }
+.nt-sup-team {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 6px;
+}
+.nt-sup-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  background: var(--nt-soft);
+  padding: 7px 9px;
+  border-radius: 10px;
+}
+.nt-sup-person .nt-rank-avatar { background: var(--nt-accent-soft); color: var(--nt-accent-ink); }
+.nt-sup-info { min-width: 0; flex: 1; }
+.nt-sup-info strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.nt-sup-info .status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: var(--nt-sub);
+}
+.nt-sup-info .available { background: #19a37b; }
+.nt-sup-info .pause { background: #da9020; }
+.nt-sup-info .lunch { background: #8380dc; }
+.nt-sup-load { display: grid; gap: 2px; text-align: center; font-size: 11px; }
+.nt-sup-load span { background: var(--nt-card); padding: 1px 6px; border-radius: 6px; }
+.nt-sup-transfer { border-top: 1px solid var(--nt-edge); padding: 9px 0 3px; }
+.nt-sup-transfer .nt-att-wait { margin-left: auto; }
+.nt-sup-transfer [role=status]:not(:empty) { margin-top: 6px; color: var(--nt-warn-ink); }
+.nt-sup-actions, .nt-sup-edit:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+.nt-sup-edit select {
+  flex: 1 1 145px;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--nt-card);
+  color: var(--nt-ink);
+  border: 1px solid var(--nt-edge-strong);
+  border-radius: 8px;
+  font: inherit;
+  padding: 6px;
+}
+.nt-sup-edit select[data-sup-owner] { flex-grow: 2; }
 
 .nt-att-preview {
   font-size: 12.5px;
@@ -1292,17 +1361,32 @@ html.night .nt-me-pill {
    RESPONSIVE CONTAINER QUERIES
    ========================================================================== */
 
+@media screen and (max-height: 720px) and (min-width: 960px) {
+  .nt-tools.nt-dashboard-view { padding: 12px 16px; }
+  .nt-dash, .nt-dash-side { gap: 10px; }
+  .nt-panel { padding: 10px 12px; }
+  .nt-panel-head { margin-bottom: 7px; }
+  .nt-att-list { max-height: 32vh; overflow-y: auto; }
+  .nt-podium-slot.p1 .nt-podium-block { height: 54px; }
+  .nt-podium-slot.p2 .nt-podium-block { height: 39px; }
+  .nt-podium-slot.p3 .nt-podium-block { height: 30px; }
+  .nt-rank-list { max-height: 37vh; overflow-y: auto; }
+}
+
 @container (max-width: 820px) {
+  .nt-tools button, .nt-tools .nt-btn.sm, .nt-sup-edit select { min-height: 44px; }
   .nt-pulse-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .nt-dash-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @container (max-width: 520px) {
+  .nt-sup-actions button, .nt-sup-edit button { flex: 1 1 auto; }
+  .nt-sup-edit select { flex-basis: 100%; }
   .nt-tools {
     padding: 12px;
   }

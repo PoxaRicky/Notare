@@ -42,6 +42,45 @@ async function setup(t, options = {}) {
   return { channel, dir, ev, states, messages, receipts, sockets, downloads, receive }
 }
 
+test('recebe citações por telefone e LID e ignora IDs inválidos', async t => {
+  const { receive, sockets, messages } = await setup(t)
+  sockets[0].user = { id:'5511999990001:2@s.whatsapp.net', lid:'123:2@lid' }
+  const reply = (id, stanzaId, participant, quotedMessage) => msg(id, jid, {
+    extendedTextMessage:{ text:'oi', contextInfo:{ stanzaId, participant, quotedMessage } }
+  })
+  receive(reply('a','1','5511999990001@s.whatsapp.net',{ conversation:'olá' }),
+    reply('b','2','123@lid',{ ephemeralMessage:{ message:{ documentWithCaptionMessage:{
+      message:{ documentMessage:{ fileName:'nota.pdf' } } } } } }),
+    reply('c','3',undefined,{ imageMessage:{} }), reply('d',' '.repeat(2)), reply('e','x'.repeat(513)))
+  await tick()
+  assert.deepEqual(messages.slice(0,3).map(m => m.quoted), [
+    { external:'1', text:'olá', fromMe:true },
+    { external:'2', text:'nota.pdf', fromMe:true },
+    { external:'3', text:'[Imagem]', fromMe:false }
+  ])
+  assert.deepEqual(messages.slice(3).map(m => 'quoted' in m), [false,false])
+})
+
+test('envia texto e mídia com terceiro argumento apenas para citações válidas', async t => {
+  const { channel, sockets, ev } = await setup(t)
+  const calls = []
+  sockets[0].sendMessage = async (...args) => {
+    calls.push(args)
+    return { key:{ id:String(calls.length) } }
+  }
+  ev.emit('connection.update',{ connection:'open' })
+  const quoted = { external:' abc ', text:'x'.repeat(501), fromMe:true }
+  const options = { quoted:{ key:{ remoteJid:jid, id:'abc', fromMe:true },
+    message:{ conversation:'x'.repeat(500) } } }
+  const data = Buffer.from('foto')
+  await channel.send(phone,'oi',{ quoted })
+  await channel.sendMedia(phone,{ data, mime:'image/jpeg', quoted })
+  await channel.send(phone,'oi')
+  await channel.sendMedia(phone,{ data, mime:'image/jpeg', quoted:{ external:' ' } })
+  const text = { text:'oi', linkPreview:null }, image = { image:data, mimetype:'image/jpeg' }
+  assert.deepEqual(calls, [[jid,text,options], [jid,image,options], [jid,text], [jid,image]])
+})
+
 test('QR, presença, envio e confirmações em ordem', async t => {
   const { channel, ev, states, receipts } = await setup(t)
   await assert.rejects(channel.send(phone,'oi'))

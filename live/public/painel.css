@@ -200,10 +200,105 @@ input[type=checkbox]{width:auto}
 .k-list{display:flex;flex-direction:column;gap:4px;max-height:55dvh;overflow:auto}
 .k-list button{width:100%;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;min-height:38px;background:var(--soft);flex-shrink:0}
 .k-list button:hover,.k-list button[aria-selected=true]{background:var(--line)}
+.avail-row{display:flex;align-items:center;gap:7px;margin-top:4px;padding:3px 8px;border-radius:11px;background:var(--paper,#fff);border:1px solid var(--line)}
+.status-dot{width:8px;height:8px;border-radius:50%;flex:none;background:#198754}
+.status-dot.available{background:#198754}
+.status-dot.pause{background:#d4a017}
+.status-dot.lunch{background:#d97706}
+.avail-select{border:0;background:transparent;padding:4px 2px;font-size:12px;font-weight:600;min-height:28px;color:var(--ink)}
+.avail-select:focus-visible{outline:2px solid #446ad1;border-radius:6px}
+.avail-pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;line-height:1.4;white-space:nowrap}
+.avail-pill.avail-ok{background:#e3f5ec;color:#0e6245}
+.avail-pill.avail-pause{background:#fff3cd;color:#7a4f01}
+.avail-pill.avail-lunch{background:#ffedd5;color:#9a3412}
+.avail-pill.avail-off{background:var(--soft);color:var(--muted)}
+.q-subfilters{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.q-subfilters select{width:auto;flex:1 1 104px;min-width:0;padding:5px 8px;font-size:11.5px;min-height:32px;border-radius:10px;background:var(--paper,#fff)}
+.q-sort-btn{font-size:11.5px;padding:5px 9px;min-height:32px;border-radius:10px;white-space:nowrap}
+.q-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;white-space:normal;overflow:visible}
+.prio-pill,.wait-pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;line-height:1.35;white-space:nowrap;max-width:100%}
+.prio-pill.urgent{background:#fde8e8;color:#9b1c1c}
+.prio-pill.legal{background:#ede9fe;color:#5b21b6}
+.wait-pill{background:#eef2ff;color:#273e78;font-variant-numeric:tabular-nums}
+.wait-pill.warn{background:#fff3cd;color:#7a4f01}
+.wait-pill.danger{background:#fde8e8;color:#9b1c1c}
+.wait-pill.calm{background:var(--soft);color:var(--muted);font-weight:500}
+.prio-btn{font-size:12px;padding:4px 10px;min-height:32px;border-radius:999px}
+.prio-btn.prio-normal{background:var(--soft);color:var(--muted)}
+.prio-btn.prio-legal{background:#ede9fe;color:#5b21b6}
+.prio-btn.prio-urgent{background:#fde8e8;color:#9b1c1c}
+#thread-banners{flex:none;display:flex;flex-direction:column}
+#thread-banners:empty{display:none}
+.handover-banner{padding:10px 14px;background:#fff8e6;border-bottom:1px solid #ebd39d;color:#533c09;font-size:12.5px}
+.handover-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:3px}
+.handover-head strong{font-size:12.5px;color:inherit}
+.handover-head small{color:inherit;opacity:.82}
+.handover-banner p{white-space:pre-wrap;line-height:1.4}
+.thread-search{display:flex;align-items:center;gap:6px;padding:8px 14px;background:var(--paper,#fff);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.thread-search input{flex:1 1 160px;min-width:0;padding:6px 10px;min-height:34px}
+.thread-search-count{font:600 11.5px Plex,monospace;color:var(--muted);min-width:34px;text-align:center;font-variant-numeric:tabular-nums}
+mark.hl.hl-active{background:#f59e0b;color:#111318;box-shadow:0 0 0 2px #f59e0b66}
+.msg-head-actions{display:inline-flex;align-items:center;gap:2px;flex:none}
+.msg-reply-btn{min-height:26px;min-width:26px;padding:3px 6px;border-radius:8px;background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center}
+.msg-reply-btn:hover{background:#00000012;color:var(--ink)}
+.quote-box{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:6px 10px;margin:4px 0 6px;min-height:0;border-radius:10px;background:#0000000a;border:0;border-left:3px solid #446ad1;color:inherit;font-weight:400;font-size:12px}
+.quote-box:hover{background:#00000014}
+.quote-box strong{font-size:11.5px;font-weight:700;color:#29407a}
+.quote-box span{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+.bubble.quote-flash{animation:quote-flash-anim .95s ease}
+@keyframes quote-flash-anim{0%{box-shadow:0 0 0 3px #446ad1aa}100%{box-shadow:0 0 0 0 transparent}}
+.reply-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:6px;border-radius:10px;background:var(--soft);border:1px solid var(--line);border-left:3px solid #446ad1}
+.reply-bar-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.reply-bar-info span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.reply-close{min-height:28px;min-width:28px;padding:2px 8px;border-radius:8px;background:transparent;color:var(--muted);font-size:16px;line-height:1}
+.reply-close:hover{background:var(--line);color:var(--ink)}
+#compose{position:relative}
+.slash-trigger{font-family:Plex,monospace;font-weight:700;font-size:14px}
+.slash-menu{margin-bottom:6px;background:var(--paper,#fff);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 28px #10172920;overflow:hidden;display:flex;flex-direction:column}
+.slash-list{max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:5px}
+.slash-item{width:100%;text-align:left;background:transparent;border-radius:10px;padding:7px 10px;min-height:36px;display:flex;flex-direction:column;gap:2px;color:var(--ink);font-weight:500}
+.slash-item:hover,.slash-item[aria-selected=true]{background:var(--soft)}
+.slash-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.slash-item small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.slash-empty{padding:12px;font-size:12px;color:var(--muted);text-align:center}
+.slash-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--line);background:var(--soft)}
+.sector-add-form{flex-wrap:wrap}
+.sector-add-form input{flex:1 1 200px}
+.sector-list{gap:6px}
+.sector-row,.shortcut-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:var(--paper,#fff);border:1px solid var(--line)}
+.sector-row-info,.shortcut-meta{flex:1 1 180px;min-width:0}
+.shortcut-meta small{display:block;margin-top:3px;white-space:pre-wrap;word-break:break-word}
+.sector-row-actions,.shortcut-actions{flex:none}
+.shortcut-modal-list{max-height:52dvh;overflow-y:auto;gap:8px}
+button.danger{color:#a61b1b}
+button.danger:hover{background:#fde8e8}
+.sector-checks{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0;background:var(--soft)}
+.sector-checks legend{font-size:12px;color:var(--muted);padding:0 4px}
+.sector-checks-grid{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:4px}
+.sector-check-item{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;min-height:30px}
 html.night #credentials,html.night dialog,html.night .msg-menu-list{border:1px solid var(--line);box-shadow:none}
 html.night aside.card,html.night .cfg-card,html.night .archive-pane{background:#1c2026}
 html.night .quick-search-btn{background:#23272e;border-color:var(--line)}
 html.night .quick-search-btn kbd{background:#171a1f;border-color:var(--line)}
+html.night .avail-row,html.night .q-subfilters select,html.night .thread-search,html.night .slash-menu,html.night .sector-row,html.night .shortcut-row{background:#23272e;border-color:var(--line)}
+html.night .avail-select option,html.night .q-subfilters select option{background:#1c2026;color:#f0f2f6}
+html.night .avail-pill.avail-ok{background:#183a2d;color:#80e0be}
+html.night .avail-pill.avail-pause{background:#3f3218;color:#ffd98a}
+html.night .avail-pill.avail-lunch{background:#472613;color:#fdba74}
+html.night .prio-pill.urgent,html.night .prio-btn.prio-urgent,html.night .wait-pill.danger{background:#4a1d1d;color:#ffb4b4}
+html.night .prio-pill.legal,html.night .prio-btn.prio-legal{background:#322459;color:#d8ccff}
+html.night .wait-pill{background:#212c42;color:#b8d0ff}
+html.night .wait-pill.warn{background:#3f3218;color:#ffd98a}
+html.night .handover-banner{background:#3a2f1a;border-bottom-color:#6e582b;color:#ffe4a8}
+html.night .quote-box{background:#ffffff10;border-left-color:#7ca0ff}
+html.night .quote-box:hover{background:#ffffff1c}
+html.night .quote-box strong{color:#b8d0ff}
+html.night .reply-bar{background:#23272e;border-left-color:#7ca0ff}
+html.night .msg-reply-btn:hover{background:#ffffff18}
+html.night .slash-item:hover,html.night .slash-item[aria-selected=true]{background:#2d333d}
+html.night .slash-foot{background:#1c2026}
+html.night button.danger{color:#ff9e9e}
+html.night button.danger:hover{background:#4a1d1d}
 html.night #connection{color:#f0a475}
 html.night #connection.online,html.night .typing{color:#67d4b3}
 html.night #history,html.night .history-log,html.night .preview-box{background:#171a1f}
@@ -242,9 +337,15 @@ html.night .archive-contact[aria-pressed=true]{background:#292e38;color:#f5f6f8;
  #back{display:inline-grid;place-items:center;min-width:44px;min-height:44px;padding:8px}
  #thread header,#thread footer,#history,#page{padding:10px}
  #thread header>.row,#queue>.row,.entry.row{flex-wrap:wrap}
+ #thread header>.row .summary{flex:1 1 calc(100% - 56px);min-width:160px}
  #thread header .avatar{display:none}
  #thread header button,#thread footer button,#queue button,#page button,.page-head button,.entry button,dialog button{padding:8px 10px;min-height:44px}
- #filters button,nav button,#profile button,.archive-filters button,.quick-search-btn,.proto-chip,.ghost-sm,.svc-actions button,.k-list button{min-height:44px}
+ #filters button,nav button,#profile button,.archive-filters button,.quick-search-btn,.proto-chip,.ghost-sm,.svc-actions button,.k-list button,.q-sort-btn,.prio-btn,.slash-item,.reply-close{min-height:44px}
+ .avail-select,.q-subfilters select{min-height:44px}
+ .sector-check-item{min-height:44px}
+ .msg-reply-btn{min-width:44px;min-height:44px}
+ .thread-search{padding:8px 10px}
+ .handover-banner{padding:8px 10px}
  .icon-btn,#profile .icon-btn{min-width:44px;min-height:44px}
  #compose .row{flex-wrap:wrap}
  .proto-chip{white-space:normal;text-align:left;line-height:1.3}

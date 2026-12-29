@@ -57,12 +57,64 @@ test('Dashboard, Ranking (3 modos), sanitização de avatar e CSV seguro',async(
   assert.equal(rankHours.items[0].userId,'u2')
 })
 
-function exercise(state){
+const live={
+  ...state,
+  me:{...state.me,avatarUrl:null},
+  sectors:[{id:'triagem',label:'Recepção'},{id:'notas',label:'Notas'},{id:'escrituras',label:'Escrituras'}],
+  ranking:state.ranking.map(r=>({...r,avatarUrl:null})),
+  users:[
+    {...state.users[0],avatarUrl:null,online:true,availability:'available',openChats:2,pendingTransfers:1},
+    {...state.users[1],sectors:['notas','escrituras'],online:true,availability:'pause',openChats:4,pendingTransfers:2},
+    {id:'u4',role:'triagem',name:'Equipe A',online:true,availability:'lunch'},
+    {id:'u5',role:'escrituras',name:'Equipe B',online:false,availability:'available'},
+    {id:'u6',role:'admin',name:'Inativo',active:false}
+  ],
+  chats:[
+    {...state.chats[0],awaitingReply:false,waitingSince:null},
+    state.chats[1],
+    {...state.chats[2],transferPending:true},
+    {id:'4',sector:'escrituras',name:'Urgência',service:'Procuração',priority:'urgent',awaitingReply:true,waitingSince:now-60000},
+    {id:'5',sector:'outro',priority:'legal',waitingSince:now-1200000,awaitingReply:true},
+    {id:'6',sector:'notas',transferPending:true,pendingOwnerId:'u1',transferAt:now-180000,transferNote:'Conferir <documento>'},
+    {id:'7',sector:'notas',transferPending:true,pendingOwnerId:null,updatedAt:now-240000}
+  ]
+}
+
+test('Setores dinâmicos, espera do servidor, prioridades e supervisão',async()=>{
+  const mod=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
+  const dash=mod.buildDashboard(live,now)
+  assert.deepEqual(dash.sectors.map(s=>[s.label,s.open]),[['Recepção',1],['Notas',3],['Escrituras',1],['outro',1]])
+  assert.deepEqual(dash.attention.map(c=>c.id),['6','4','5','2','7'])
+  assert.deepEqual(dash.attention.slice(1,3).map(c=>[c.priority,c.waitMs]),[['urgent',60000],['legal',1200000]])
+  assert.equal(dash.attention[0].transferNote,'Conferir <documento>')
+  assert.equal(dash.metrics.awaitingReply,3)
+  assert.equal(dash.metrics.overdueCount,1)
+  assert.equal(dash.metrics.queueFree,4)
+  assert.deepEqual(dash.supervision.team.map(u=>u.availabilityLabel),['Em pausa','Disponível','Almoço','Offline'])
+  assert.deepEqual(dash.supervision.pendingTransfers.map(t=>[t.id,t.waitMs,t.pendingOwnerName]),[['7',240000,'Fila do setor'],['6',180000,live.me.name]])
+  const item=mod.buildRanking(live).items[1]
+  assert.deepEqual([item.roleLabel,item.online,item.availability,item.openChats],['Notas · Escrituras',true,'pause',4])
+  assert.equal(mod.buildDashboard({...live,me:live.users[1]},now).supervision,undefined)
+})
+
+async function exercise(state,legacy){
   const main=document.querySelector('main')
   const q=s=>main.querySelector(s)
   let openedChat=null,openedDesk=null,navTarget=null
+  render(main,{state:legacy,openChat:id=>{openedChat=id},openDesk:f=>f==='unanswered'?false:openedDesk=f})
+  if(q('script')||q('section').scrollWidth>q('section').clientWidth) throw Error('legacy-overflow-or-xss')
+  q('[data-open-chat="1"]').click()
+  if(openedChat!=='1') throw Error('openChat')
+  q('[data-dash-desk="unanswered"]').click()
+  if(openedDesk!=='open') throw Error('legacy-filter')
+  if(!q('.nt-sup-card').textContent.includes('Nenhuma transferência parada agora')) throw Error('empty-transfers')
+  const actions=[]
+  const act=async body=>{
+    actions.push(body)
+    if(actions.length===3) throw Error('Conflito')
+  }
   render(main,{
-    state,view:'dashboard',
+    state,view:'dashboard',act,
     openChat:id=>{openedChat=id},
     openDesk:f=>{openedDesk=f},
     navigate:v=>{navTarget=v},
@@ -70,13 +122,49 @@ function exercise(state){
     openArchive:()=>{}
   })
   if(q('script')||q('section').scrollWidth>q('section').clientWidth) throw Error('dashboard-overflow-or-xss')
-  q('[data-open-chat="1"]').click()
-  if(openedChat!=='1') throw Error('openChat')
+  q('[data-open-chat="2"]').click()
+  if(openedChat!=='2') throw Error('openChat')
   q('[data-dash-desk="waiting"]').click()
   if(openedDesk!=='waiting') throw Error('openDesk')
+  q('[data-dash-desk="unanswered"]').click()
+  if(openedDesk!=='unanswered') throw Error('unanswered')
+  for(const text of ['Urgente','Prioridade legal','Procuração','Escrituras']){
+    if(!q('.nt-att-list').textContent.includes(text)) throw Error(text)
+  }
+  for(const text of ['Disponível','Em pausa','Almoço','Offline','4 abertos','2 pendentes','Conferir <documento>']){
+    if(!q('.nt-sup-card').textContent.includes(text)) throw Error(text)
+  }
+  q('.nt-sup-card [data-open-chat="6"]').click()
+  if(openedChat!=='6') throw Error('abrir transferência')
+  const release=q('[data-sup-release="6"]')
+  release.click()
+  await Promise.resolve()
+  q('[data-sup-toggle="6"]').click()
+  const row=release.closest('article')
+  const sector=row.querySelector('select[data-sup-sector]')
+  sector.value='escrituras'
+  sector.dispatchEvent(new Event('change'))
+  const owner=row.querySelector('select[data-sup-owner]')
+  if(!owner.clientWidth||[...owner.options].map(o=>o.value).join()!==',u2,u1,u5') throw Error('destinatários')
+  if(q('section').scrollWidth>q('section').clientWidth||row.scrollWidth>row.clientWidth) throw Error('supervisão overflow')
+  if(main.clientWidth<=360&&[...row.querySelectorAll('button,select')].some(el=>el.offsetHeight<44)) throw Error('alvo móvel')
+  owner.value='u2'
+  row.querySelector('[data-sup-confirm]').click()
+  await Promise.resolve()
+  if(JSON.stringify(actions)!==JSON.stringify([
+    {action:'reassign',chatId:'6',sector:'notas',ownerId:null},
+    {action:'reassign',chatId:'6',sector:'escrituras',ownerId:'u2'}
+  ])) throw Error('reassign')
+  release.click()
+  await Promise.resolve()
+  if(release.disabled||row.querySelector('[role=status]').textContent!=='Conflito') throw Error('erro de transferência')
+  render(main,{state:{...state,me:state.users[1]}})
+  if(q('.nt-sup-card,[data-sup-release],[data-sup-toggle]')) throw Error('supervisão restrita')
 
   render(main,{state,view:'ranking',navigate:v=>{navTarget=v}})
   if(q('script')||q('section').scrollWidth>q('section').clientWidth) throw Error('ranking-overflow-or-xss')
+  if(main.clientWidth>1000&&q('.nt-podium').getBoundingClientRect().bottom>660) throw Error('pódio')
+  if(!q('.nt-rank-list').textContent.includes('Notas · Escrituras')) throw Error('multi-setor')
   let printed=false,download=null
   window.print=()=>printed=true
   URL.createObjectURL=blob=>{download=blob;return 'blob:mock'}
@@ -89,18 +177,25 @@ function exercise(state){
   document.title='OK'
 }
 
-test('Dashboard e Ranking no navegador móvel em modo escuro',{skip:!browser},()=>{
+for(const width of [360,1366]) test('Dashboard e Ranking no navegador '+width+'px '+(width===360?'escuro':'claro'),{skip:!browser},()=>{
   const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'notare-tools-'))
   try{
     fs.copyFileSync(path.join(dir,'tools.css'),path.join(tmp,'tools.css'))
     const file=path.join(tmp,'test.html')
-    const safeState=JSON.stringify(state).replaceAll('<','\\u003c')
-    fs.writeFileSync(file,`<html class="night"><meta charset="utf-8"><main style="width:360px"></main><script type="module">${source}
-    window.onerror=m=>document.title=m
+    const safeState=JSON.stringify(live).replaceAll('<','\\u003c')
+    const legacy=JSON.stringify(state,(key,value)=>key==='avatarUrl'?null:value).replaceAll('<','\\u003c')
+    fs.writeFileSync(file,`<!doctype html><html class="${width===360?'night':''}"><meta charset="utf-8"><main style="width:${width}px;height:660px"></main><script type="module">${source}
+    const errors=[]
+    console.error=(...args)=>errors.push(args.join(' '))
+    window.addEventListener('error',e=>document.title=e.message)
+    window.addEventListener('unhandledrejection',e=>document.title=String(e.reason))
     render(document.querySelector('main'),{state:${safeState},view:'dashboard'})
-    document.querySelector('link').onload=()=>{(${exercise})(${safeState})}
+    document.querySelector('link').onload=async()=>{
+      try { await (${exercise})(${safeState},${legacy}); if(errors.length) document.title=errors.join(' ') }
+      catch(e){document.title=e.message}
+    }
     </script></html>`)
-    const result=spawnSync(browser,['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(tmp,'profile'),'--dump-dom',require('node:url').pathToFileURL(file).href],{encoding:'utf8',timeout:25000,windowsHide:true})
+    const result=spawnSync(browser,['--headless','--window-size='+width+',660','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(tmp,'profile'),'--dump-dom',require('node:url').pathToFileURL(file).href],{encoding:'utf8',timeout:25000,windowsHide:true})
     assert.equal(result.stdout?.match(/<title>(.*?)<\/title>/)?.[1],'OK',result.error?.message||result.stdout?.slice(0,350)||result.stderr)
   }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5})}
 })

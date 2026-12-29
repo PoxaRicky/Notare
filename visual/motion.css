@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Notare · Micro-animações e transições táteis
+   Notare · Micro-animações, fluidez e transições táteis
    Autor: Henrique (@PoxaRicky) · MIT
    Progressive enhancement: o estado final visível é sempre o padrão.
    ========================================================================== */
@@ -7,8 +7,10 @@
 :root {
   --nt-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --nt-ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --nt-ease-spring: cubic-bezier(0.2, 1.15, 0.36, 1);
   --nt-dur-fast: 160ms;
-  --nt-dur-mid: 200ms;
+  --nt-dur-mid: 195ms;
+  --nt-dur-bubble: 190ms;
   --nt-dur-view: 210ms;
   --nt-dur-theme: 220ms;
   --nt-dur-bar: 300ms;
@@ -141,14 +143,18 @@ html.night .brand-lockup::after {
 .nt-dash-head[data-nt-paused="1"]::before,
 .nt-rank-stage[data-nt-paused="1"]::before,
 .brand-lockup[data-nt-paused="1"]::after,
+.status-dot.available[data-nt-paused="1"],
+.prio-pill.urgent[data-nt-paused="1"]::before,
 html.nt-motion-hidden .nt-dash-head::before,
 html.nt-motion-hidden .nt-rank-stage::before,
-html.nt-motion-hidden .brand-lockup::after {
+html.nt-motion-hidden .brand-lockup::after,
+html.nt-motion-hidden .status-dot.available,
+html.nt-motion-hidden .prio-pill.urgent::before {
   animation-play-state: paused !important;
 }
 
 /* ==========================================================================
-   2. Estabilidade numérica para contadores animados
+   2. Estabilidade numérica para contadores e pílulas
    ========================================================================== */
 
 .nt-pulse-val,
@@ -157,7 +163,8 @@ html.nt-motion-hidden .brand-lockup::after {
 .nt-count-pill,
 .nav-badge,
 .kpi-value,
-.waiting-count {
+.waiting-count,
+.wait-pill {
   font-variant-numeric: tabular-nums;
 }
 
@@ -176,35 +183,294 @@ html.nt-motion-hidden .brand-lockup::after {
 }
 
 /* ==========================================================================
-   4. Badges e cartões de fila (#list button / .conv-item)
+   4. Bolhas de chat, banners contextuais, busca na conversa e flash de citação
    ========================================================================== */
+
+#history .bubble {
+  transform-origin: left bottom;
+}
+
+#history .bubble.out {
+  transform-origin: right bottom;
+}
+
+#history .bubble.note {
+  transform-origin: center bottom;
+}
+
+@keyframes nt-bar-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nt-bar-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nt-popover-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.handover-banner:not([hidden]),
+.thread-search:not([hidden]) {
+  transform-origin: top center;
+  animation: nt-bar-down 180ms var(--nt-ease);
+}
+
+.reply-bar:not([hidden]),
+.composer-attach:not([hidden]):not(:empty),
+#compose-attach > .attach-chip,
+#compose-attach > .rec-bar,
+#archive-attach > .attach-chip,
+#archive-attach > .rec-bar {
+  transform-origin: bottom center;
+  animation: nt-bar-up 175ms var(--nt-ease);
+}
+
+.slash-menu:not([hidden]) {
+  transform-origin: bottom left;
+  animation: nt-popover-up 170ms var(--nt-ease-pop);
+}
+
+@keyframes nt-quote-flash {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(18, 102, 85, 0),
+      0 0 0 0 rgba(212, 162, 58, 0);
+    transform: none;
+  }
+  22% {
+    box-shadow:
+      0 0 0 3px rgba(18, 102, 85, 0.34),
+      0 0 18px 2px rgba(212, 162, 58, 0.36);
+    transform: scale(1.012);
+  }
+  58% {
+    box-shadow:
+      0 0 0 2px rgba(212, 162, 58, 0.32),
+      0 0 12px 1px rgba(18, 102, 85, 0.16);
+    transform: none;
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(18, 102, 85, 0),
+      0 0 0 0 rgba(212, 162, 58, 0);
+    transform: none;
+  }
+}
+
+@keyframes nt-quote-flash-night {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(120, 223, 194, 0),
+      0 0 0 0 rgba(227, 181, 84, 0);
+    transform: none;
+  }
+  22% {
+    box-shadow:
+      0 0 0 3px rgba(120, 223, 194, 0.42),
+      0 0 20px 2px rgba(227, 181, 84, 0.34);
+    transform: scale(1.012);
+  }
+  58% {
+    box-shadow:
+      0 0 0 2px rgba(227, 181, 84, 0.36),
+      0 0 12px 1px rgba(120, 223, 194, 0.2);
+    transform: none;
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(120, 223, 194, 0),
+      0 0 0 0 rgba(227, 181, 84, 0);
+    transform: none;
+  }
+}
+
+.bubble.quote-flash {
+  position: relative;
+  z-index: 1;
+  animation: nt-quote-flash 900ms var(--nt-ease);
+}
+
+html.night .bubble.quote-flash {
+  animation-name: nt-quote-flash-night;
+}
+
+/* ==========================================================================
+   5. Fila, filtros, pílulas de status/prioridade, supervisão e pulso vivo
+   ========================================================================== */
+
+#list {
+  overflow-x: hidden;
+}
 
 .nav-count,
 .pend-pill,
 .nt-me-pill,
 .nav-badge,
-.waiting-count {
+.waiting-count,
+.prio-pill,
+.wait-pill,
+.avail-pill {
   transform-origin: center center;
 }
 
 #list button,
-.conv-list .conv-item {
+.conv-list .conv-item,
+.nt-sup-row {
   transition:
     background-color var(--nt-dur-fast) var(--nt-ease),
     border-color var(--nt-dur-fast) var(--nt-ease),
     box-shadow var(--nt-dur-fast) var(--nt-ease),
+    color var(--nt-dur-fast) var(--nt-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #list button:not([aria-pressed="true"]):hover {
+    box-shadow: inset 2px 0 rgba(18, 102, 85, 0.34);
+  }
+
+  html.night #list button:not([aria-pressed="true"]):hover {
+    box-shadow: inset 2px 0 rgba(120, 223, 194, 0.42);
+  }
+
+  .nt-sup-row:hover {
+    box-shadow: inset 2px 0 rgba(18, 102, 85, 0.34);
+  }
+
+  html.night .nt-sup-row:hover {
+    box-shadow: inset 2px 0 rgba(120, 223, 194, 0.42);
+  }
+}
+
+#filters button,
+.q-subfilters select,
+.prio-pill,
+.wait-pill,
+.avail-pill {
+  transition:
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
     color var(--nt-dur-fast) var(--nt-ease),
-    transform var(--nt-dur-fast) var(--nt-ease);
+    box-shadow var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease-spring);
+}
+
+#filters button[aria-pressed="true"] {
+  box-shadow: 0 2px 8px rgba(17, 19, 24, 0.14);
+}
+
+html.night #filters button[aria-pressed="true"] {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
+}
+
+.q-subfilters select:hover:not(:disabled) {
+  border-color: rgba(18, 102, 85, 0.45);
+}
+
+html.night .q-subfilters select:hover:not(:disabled) {
+  border-color: rgba(120, 223, 194, 0.45);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(button.prio-pill, button.wait-pill, button.avail-pill, .avail-pill[role="button"]):not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+}
+
+/* Pulso vivo discreto em status disponível e prioridade urgente */
+@keyframes nt-pulse-ring-emerald {
+  0% {
+    box-shadow: 0 0 0 0 rgba(18, 138, 104, 0.46);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(18, 138, 104, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(18, 138, 104, 0);
+  }
+}
+
+@keyframes nt-pulse-ring-emerald-night {
+  0% {
+    box-shadow: 0 0 0 0 rgba(103, 212, 179, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(103, 212, 179, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(103, 212, 179, 0);
+  }
+}
+
+@keyframes nt-pulse-ring-urgent {
+  0% {
+    box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(217, 45, 32, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 45, 32, 0);
+  }
+}
+
+@keyframes nt-pulse-ring-urgent-night {
+  0% {
+    box-shadow: 0 0 0 0 rgba(252, 129, 129, 0.54);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(252, 129, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(252, 129, 129, 0);
+  }
+}
+
+.status-dot.available {
+  animation: nt-pulse-ring-emerald 2.4s var(--nt-ease) infinite;
+}
+
+html.night .status-dot.available {
+  animation-name: nt-pulse-ring-emerald-night;
+}
+
+.prio-pill.urgent::before {
+  animation: nt-pulse-ring-urgent 2.1s var(--nt-ease) infinite;
+}
+
+html.night .prio-pill.urgent::before {
+  animation-name: nt-pulse-ring-urgent-night;
 }
 
 /* ==========================================================================
-   5. Modais (dialog[open] e .modal-root) + botões e chips táteis
+   6. Modais (dialog[open], .modal-card), menu de mensagem e botões táteis
    ========================================================================== */
 
 @keyframes nt-dialog-in {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(8px);
+    transform: scale(0.955) translateY(8px);
   }
   to {
     opacity: 1;
@@ -221,23 +487,61 @@ html.nt-motion-hidden .brand-lockup::after {
   }
 }
 
+@keyframes nt-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nt-menu-up-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 dialog[open] {
   animation: nt-dialog-in var(--nt-dur-mid) var(--nt-ease-pop);
 }
 
 dialog[open]::backdrop {
-  animation: nt-backdrop-in 180ms var(--nt-ease);
+  animation: nt-backdrop-in 175ms var(--nt-ease);
 }
 
 .modal-root:not([hidden]) {
-  animation: nt-backdrop-in 180ms var(--nt-ease);
+  animation: nt-backdrop-in 175ms var(--nt-ease);
 }
 
 .modal-root:not([hidden]) .modal-card {
   animation: nt-dialog-in var(--nt-dur-mid) var(--nt-ease-pop);
 }
 
-/* Botões táteis e chips (sem deslocar itens de lista verticalmente) */
+.msg-menu-list {
+  transform-origin: top right;
+}
+
+.bubble.menu-up .msg-menu-list {
+  transform-origin: bottom right;
+}
+
+.msg-menu[open] .msg-menu-list {
+  animation: nt-menu-in 165ms var(--nt-ease-pop);
+}
+
+.bubble.menu-up .msg-menu[open] .msg-menu-list {
+  animation: nt-menu-up-in 165ms var(--nt-ease-pop);
+}
+
+/* Botões táteis e chips (nunca deslocam linhas verticais de lista) */
 :is(
   button.primary,
   .btn,
@@ -261,7 +565,7 @@ dialog[open]::backdrop {
   dialog button
 ):not(:disabled) {
   transition:
-    transform var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease-spring),
     background-color var(--nt-dur-fast) var(--nt-ease),
     border-color var(--nt-dur-fast) var(--nt-ease),
     color var(--nt-dur-fast) var(--nt-ease),
@@ -303,9 +607,27 @@ dialog[open]::backdrop {
   .topbar-pill,
   .quick-search-btn,
   .filter-pill,
+  .audio-speed,
+  .nt-tab,
+  .nt-sort-tab,
+  .avail-pill,
+  .prio-pill,
   .nt-pulse-item:not(.is-static)
 ):not(:disabled):active {
-  transform: scale(0.98);
+  transform: scale(0.975);
+}
+
+/* Linhas verticais de lista permanecem firmes ao clique (sem deslocamento) */
+#list button:active,
+.archive-contact:active,
+.k-list button:active,
+.conv-list .conv-item:active,
+.msg-menu-list button:active,
+.nt-sup-row:active,
+.nt-rank-row:active,
+.team-entry:active,
+.nt-att-item:active {
+  transform: none;
 }
 
 button:disabled,
@@ -321,7 +643,7 @@ button:disabled,
 @keyframes nt-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(12px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -330,21 +652,21 @@ button:disabled,
 }
 
 #notice:popover-open {
-  animation: nt-toast-in var(--nt-dur-mid) var(--nt-ease);
+  animation: nt-toast-in 200ms var(--nt-ease-pop);
 }
 
 .toast-root .toast {
-  animation: nt-toast-in var(--nt-dur-mid) var(--nt-ease);
+  animation: nt-toast-in 200ms var(--nt-ease-pop);
 }
 
 /* ==========================================================================
-   8. Transição suave de tema claro/escuro (220ms)
-   Ativada apenas durante a alternância de tema via html.nt-theme-transition
-   para evitar custo de repintura durante resize ou rolagem.
+   8. Cross-fade suave na troca de tema claro/escuro (220ms)
+   Ativado apenas durante a alternância via html.nt-theme-shift
+   (mantendo compatibilidade com html.nt-theme-transition) sem alterar cores.
    ========================================================================== */
 
-html.nt-theme-transition,
-html.nt-theme-transition :is(
+:is(html.nt-theme-shift, html.nt-theme-transition),
+:is(html.nt-theme-shift, html.nt-theme-transition) :is(
   body,
   .app-shell,
   .app-main,
@@ -354,11 +676,15 @@ html.nt-theme-transition :is(
   dialog,
   .nt-tools,
   .nt-panel,
+  .nt-dash-card,
+  .nt-sup-card,
+  .nt-sup-row,
   .nt-pulse-item,
   .nt-dash-head,
   .nt-rank-stage,
   .nt-rank-card,
   .nt-rank-tabs,
+  .nt-rank-row,
   .nt-top3-row,
   .nt-att-item,
   .nt-podium-block,
@@ -366,11 +692,31 @@ html.nt-theme-transition :is(
   #history,
   .history-log,
   .preview-box,
+  .handover-banner,
+  .reply-bar,
+  .thread-search,
+  .slash-menu,
+  .composer-attach,
+  .attach-chip,
+  .rec-bar,
   .cfg-card,
+  .callout,
+  .meta-row,
+  .sig-preview,
+  .vcard-box,
+  .team-entry,
   .archive-pane,
   .archive-contact,
   .msg-menu-list,
   .quick-search-btn,
+  .proto-chip,
+  .svc-pill,
+  .status-pill,
+  .tag-pill,
+  .pend-pill,
+  .prio-pill,
+  .wait-pill,
+  .avail-pill,
   .inbox-pane,
   .chat-header,
   .chat-messages,
@@ -401,7 +747,6 @@ html.nt-theme-transition :is(
    9. Switches, abas e filtros (160ms)
    ========================================================================== */
 
-#filters button,
 .nt-sort-tab,
 .nt-tab,
 .archive-filters button,
@@ -416,7 +761,7 @@ nav button,
     color var(--nt-dur-fast) var(--nt-ease),
     border-color var(--nt-dur-fast) var(--nt-ease),
     box-shadow var(--nt-dur-fast) var(--nt-ease),
-    transform var(--nt-dur-fast) var(--nt-ease);
+    transform var(--nt-dur-fast) var(--nt-ease-spring);
 }
 
 input[type="checkbox"] {

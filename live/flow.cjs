@@ -1,6 +1,7 @@
 'use strict'
 const normalize=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ')
 const defaults={
+  transferTimeoutMin:0,
   flowEnabled:false,
   welcomeText:'Olá! Evite enviar documentos ou dados bancários. O protocolo é só de atendimento e não formaliza atos. Escolha pelo número ou nome.',
   claimText:'Olá! Sou {nome} e vou dar continuidade ao seu atendimento.',
@@ -22,7 +23,9 @@ function validate(s,check,str,sectors){
   })
   const claimText=str(s.claimText,2048)
   check(claimText.includes('{nome}')&&claimText.replaceAll('{nome}','x'.repeat(120)).length<=4096)
-  return {flowEnabled:s.flowEnabled,welcomeText:str(s.welcomeText,2048),claimText,services}
+  const {transferTimeoutMin=0}=s
+  check(Number.isInteger(transferTimeoutMin)&&transferTimeoutMin>=0&&transferTimeoutMin<=120)
+  return {transferTimeoutMin,flowEnabled:s.flowEnabled,welcomeText:str(s.welcomeText,2048),claimText,services}
 }
 function createFlow({db,get,all,run}){
   db.exec(`
@@ -96,11 +99,11 @@ function createFlow({db,get,all,run}){
   }
   // Um relógio por usuário. Apenas intervalos confirmados ficam em disco.
   const clocks=new Map()
-  function sync(streams,sessions){
+  function sync(streams,sessions,isAvailable=()=>true){
     const now=Date.now(), active=new Map()
     for(const sid of streams.values()){
       const s=sessions.get(sid)
-      if(s?.until>now)active.set(s.id,Math.max(active.get(s.id)||0,s.until))
+      if(s?.until>now&&isAvailable(s.id))active.set(s.id,Math.max(active.get(s.id)||0,s.until))
     }
     for(const [uid,{start,until}] of clocks){
       const ms=Math.min(now,until,start+50000)-start

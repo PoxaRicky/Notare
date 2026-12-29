@@ -1,9 +1,15 @@
 ﻿const $ = q => document.querySelector(q)
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const date = at => new Date(at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Bahia'})
-const roles = {triagem:'Triagem',notas:'Notas',protesto:'Protesto',admin:'Administração'}
-const sectors = {...roles}
-delete sectors.admin
+const DEFAULT_SECTORS=[{id:'triagem',label:'Triagem'},{id:'notas',label:'Notas'},{id:'protesto',label:'Protesto'}]
+const AVAIL_META={
+  available:{label:'Disponível',cls:'avail-ok',dot:'🟢'},
+  pause:{label:'Em pausa',cls:'avail-pause',dot:'🟡'},
+  lunch:{label:'Almoço',cls:'avail-lunch',dot:'🟠'},
+  offline:{label:'Offline',cls:'avail-off',dot:'⚫'}
+}
+const PRIORITY_LABELS={normal:'Normal',legal:'Prioridade legal',urgent:'Urgente'}
+const PRIORITY_ORDER=['normal','legal','urgent']
 const tabs = {dashboard:'Início',desk:'Atendimento',ranking:'Ranking',profile:'Usuário',team:'Equipe',config:'Configurações',audit:'Auditoria'}
 const svgPaths = {
   dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
@@ -24,7 +30,8 @@ const svgPaths = {
   back:'<path d="m15 18-6-6 6-6"/>',
   more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   up:'<path d="m18 15-6-6-6 6"/>',
-  down:'<path d="m6 9 6 6 6-6"/>'
+  down:'<path d="m6 9 6 6 6-6"/>',
+  reply:'<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'
 }
 const iconSvg = (name, size = 18) => `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgPaths[name]||''}</svg>`
 const btn = (cmd,label,id='',cls='',extra='') => `<button type="button" class="${cls}" data-do="${cmd}" data-id="${esc(id)}" ${extra}>${label}</button>`
@@ -41,6 +48,10 @@ const hasRankingContract = st => Array.isArray(st?.ranking)
 const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='dashboard',filter='open',mode='send',alerts=false,renderVersion=0
+let qSector='',qService='',qPriority='',qSort='recent'
+let replyTarget=null
+let threadSearchOpen=false,threadSearchQuery='',threadMatchIdx=0
+let slashOpen=false,slashIndex=0
 let toolsMod=null,toolsModPromise=null
 let night=false
 try{night=localStorage.getItem('notare.theme')==='night'}catch{}
@@ -53,6 +64,79 @@ let pendingFile=null,archivePendingFile=null,recorder=null
 const photoCache=new Map()
 const PHOTO_TTL=300000
 let photoSession=0,photoObserver=null
+
+function sectorList(){
+  return Array.isArray(state?.sectors)&&state.sectors.length?state.sectors:DEFAULT_SECTORS
+}
+function sectorDict(){
+  return Object.fromEntries(sectorList().map(s=>[s.id,s.label]))
+}
+function sectorLabel(id){
+  return sectorDict()[id]||id||'Triagem'
+}
+function roleLabel(role){
+  return role==='admin'?'Administração':sectorLabel(role)
+}
+function roleDict(){
+  return {...sectorDict(),admin:'Administração'}
+}
+function userSectorIds(u){
+  if(!u)return []
+  const ids=sectorList().map(s=>s.id)
+  if(u.role==='admin')return ids
+  const list=Array.isArray(u.sectors)?u.sectors.filter(id=>ids.includes(id)):[]
+  return list.length?list:[ids.includes(u.role)?u.role:(ids[0]||'triagem')]
+}
+function userHasSector(u,secId){
+  if(!u)return false
+  if(u.role==='admin')return true
+  return userSectorIds(u).includes(secId)
+}
+function mySectorDict(){
+  if(admin())return sectorDict()
+  const dict=sectorDict()
+  return Object.fromEntries(userSectorIds(state?.me).map(id=>[id,dict[id]||id]))
+}
+function userPresenceMeta(u){
+  if(!u?.active||u.online===false)return AVAIL_META.offline
+  return AVAIL_META[u.availability]||AVAIL_META.available
+}
+function userOpenCount(u){
+  if(typeof u?.openChats==='number')return u.openChats
+  return (state?.chats||[]).filter(c=>c.status==='open'&&c.ownerId===u?.id).length
+}
+function userPendingTransfers(u){
+  if(typeof u?.pendingTransfers==='number')return u.pendingTransfers
+  return (state?.chats||[]).filter(c=>c.status==='open'&&c.transferPending&&c.pendingOwnerId===u?.id).length
+}
+function isChatAwaiting(c){
+  if(!c||c.status!=='open')return false
+  if(typeof c.awaitingReply==='boolean')return c.awaitingReply
+  const msgs=(c.messages||[]).filter(m=>m.direction==='in'||(m.direction==='out'&&m.status!=='failed'))
+  return msgs.at(-1)?.direction==='in'
+}
+function chatWaitingSince(c){
+  if(!c||c.status!=='open')return null
+  if(typeof c.waitingSince==='number'&&c.waitingSince>0)return c.waitingSince
+  let since=null
+  for(const m of c.messages||[]){
+    if(m.direction==='in')since??=m.at
+    else if(m.direction==='out'&&m.status!=='failed')since=null
+  }
+  if(since===null&&!(c.messages||[]).length&&!c.ownerId)since=c.createdAt||null
+  return since
+}
+function formatWaitDuration(ms){
+  const mins=Math.max(0,Math.floor(ms/60000))
+  if(mins<1)return '<1 min'
+  if(mins<60)return mins+' min'
+  const h=Math.floor(mins/60),m=mins%60
+  if(h<24)return m?`${h}h ${m}m`:`${h}h`
+  const d=Math.floor(h/24),rh=h%24
+  return rh?`${d}d ${rh}h`:`${d}d`
+}
+const priorityRank=p=>p==='urgent'?0:p==='legal'?1:2
+const canDeclineTransfer=c=>!!c&&c.status==='open'&&!!c.transferPending&&(admin()||c.pendingOwnerId===state?.me?.id||!c.pendingOwnerId)
 
 function identityOf(name,jobTitle){
   const n=String(name||'').trim()
@@ -238,6 +322,12 @@ function formatRecTime(ms){
   return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
 }
 function renderComposerBars(){
+  const mainReply=$('#compose-reply')
+  if(mainReply){
+    if(mode==='send'&&replyTarget){
+      mainReply.innerHTML=`<div class="reply-bar"><div class="reply-bar-info"><small>Respondendo a <strong>${esc(replyTarget.authorName||'Mensagem')}</strong></small><span>${esc(replyTarget.text||'Anexo')}</span></div>${btn('clearReply','×','','reply-close','aria-label="Cancelar resposta" title="Cancelar resposta"')}</div>`
+    }else mainReply.innerHTML=''
+  }
   const mainAttach=$('#compose-attach')
   if(mainAttach){
     if(recorder&&recorder.scope==='main'){
@@ -300,9 +390,11 @@ async function startRecording(scope){
         await loadArchiveMessages(false,'bottom')
       }else if(chatId){
         const caption=$('#compose textarea')?.value?.trim()||''
-        await uploadMedia({chatId,file,caption,ptt:true})
+        await uploadMedia({chatId,file,caption,ptt:true,replyToId:replyTarget?.id||''})
+        replyTarget=null
         if($('#compose'))$('#compose').reset()
         drafts.delete(chatId+':send')
+        renderComposerBars()
         $('#history').scrollTop=$('#history').scrollHeight
       }
       notice('Áudio enviado')
@@ -312,7 +404,7 @@ async function startRecording(scope){
   mr.start(250)
   renderComposerBars()
 }
-async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false}){
+async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false,replyToId=''}){
   if(busy)throw Error('Aguarde a operação em andamento')
   if(!file||!file.size)throw Error('Selecione um arquivo válido')
   if(file.size>10485760)throw Error('Arquivo acima do limite de 10 MiB')
@@ -324,6 +416,7 @@ async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=f
     const headers={'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'arquivo')}
     if(caption)headers['X-Caption']=encodeURIComponent(caption)
     if(ptt)headers['X-Ptt']='1'
+    if(cid&&replyToId)headers['X-Reply-To']=replyToId
     const res=await fetch('/api/send-media?'+params.toString(),{method:'POST',headers,body:file})
     if(res.status===401)lock()
     const data=await res.json()
@@ -364,6 +457,13 @@ function lock(){
   dirty=false
   pendingFile=null
   archivePendingFile=null
+  replyTarget=null
+  threadSearchOpen=false
+  threadSearchQuery=''
+  threadMatchIdx=0
+  slashOpen=false
+  slashIndex=0
+  qSector='';qService='';qPriority='';qSort='recent'
   drafts.clear()
   stopRecording(true)
   quickSearchOpen=false
@@ -389,6 +489,8 @@ function lock(){
   $('#query').value=''
   $('#credentials').reset()
   for(const q of ['header','footer','#list','#history','#page','#profile','nav','#connection','#filters']) $(q).replaceChildren()
+  $('#q-subfilters')?.remove()
+  $('#thread-banners')?.remove()
   delete $('nav').dataset.key
   delete $('#profile').dataset.key
   $('#page').classList.remove('tools-page','ranking-page')
@@ -558,6 +660,12 @@ function openChat(id){
     const curTa=$('#compose textarea')
     if(chatId&&curTa)drafts.set(chatId+':'+mode,curTa.value)
     pendingFile=null
+    replyTarget=null
+    threadSearchOpen=false
+    threadSearchQuery=''
+    threadMatchIdx=0
+    slashOpen=false
+    slashIndex=0
     if(recorder?.scope==='main')stopRecording(true)
     mode='send'
     if(historyModal && historyModal.chatId!==id)closeHistory()
@@ -615,7 +723,7 @@ function applyToolsRender(mod){
   mod.render(page,{
     state,act,openChat,navigate,view,chatId,
     openDesk:(nextFilter='open')=>{
-      filter=['open','waiting','mine','closed'].includes(nextFilter)?nextFilter:'open'
+      filter=['open','waiting','unanswered','mine','closed'].includes(nextFilter)?nextFilter:'open'
       navigate('desk')
     },
     openNew:()=>{click('start').catch(e=>notice(e.message))},
@@ -658,7 +766,10 @@ function render(editing=false){
     return btn('view',`${iconSvg(id)}<span class="nav-label">${label}</span>${badge}`,id,'',pressed(id===view))
   }).join('')
   if($('nav').dataset.key!==navHtml){$('nav').innerHTML=navHtml;$('nav').dataset.key=navHtml}
-  const profHtml=`<div class="row profile-card-head">${userAvatarHtml(state.me,'avatar-sm')}<div class="summary"><strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small></div></div><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('theme',iconSvg(night?'sun':'moon'),'','icon-btn','aria-label="Alternar tema claro e escuro" title="Alternar tema claro e escuro"')}${btn('logout','Sair')}</div>`
+  const curAvail=['available','pause','lunch'].includes(state.me.availability)?state.me.availability:'available'
+  const meSectorsText=state.me.role==='admin'?'Administração':userSectorIds(state.me).map(sectorLabel).join(', ')
+  const availHtml=`<div class="avail-row"><span class="status-dot ${curAvail}" aria-hidden="true"></span><select class="avail-select" data-avail aria-label="Status de disponibilidade"><option value="available"${curAvail==='available'?' selected':''}>Disponível</option><option value="pause"${curAvail==='pause'?' selected':''}>Em pausa</option><option value="lunch"${curAvail==='lunch'?' selected':''}>Almoço</option></select></div>`
+  const profHtml=`<div class="row profile-card-head">${userAvatarHtml(state.me,'avatar-sm')}<div class="summary"><strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${esc(meSectorsText)}</small></div></div>${availHtml}<div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('theme',iconSvg(night?'sun':'moon'),'','icon-btn','aria-label="Alternar tema claro e escuro" title="Alternar tema claro e escuro"')}${btn('logout','Sair')}</div>`
   if($('#profile').dataset.key!==profHtml){$('#profile').innerHTML=profHtml;$('#profile').dataset.key=profHtml}
   const qHead=$('#queue>.row')
   if(qHead){
@@ -689,19 +800,89 @@ function pendingBadge(c){
   if(c.pendingOwnerId)return `<span class="pend-pill">Aguardando aceite · ${esc(user(c.pendingOwnerId))}</span>`
   return '<span class="pend-pill">Transferida para a fila · aguarda aceite</span>'
 }
+function priorityBadge(c){
+  if(c.priority==='urgent')return '<span class="prio-pill urgent">Urgente</span>'
+  if(c.priority==='legal')return '<span class="prio-pill legal">Prioridade legal</span>'
+  return ''
+}
+function waitBadge(c){
+  if(c.status!=='open')return ''
+  if(isChatAwaiting(c)){
+    const since=chatWaitingSince(c)||c.updatedAt||c.createdAt||Date.now()
+    const diff=Math.max(0,Date.now()-since)
+    const sev=diff>=30*60000?' danger':diff>=15*60000?' warn':''
+    return `<span class="wait-pill${sev}" data-wait-since="${since}">Aguardando · ${formatWaitDuration(diff)}</span>`
+  }
+  if(c.ownerId)return '<span class="wait-pill calm">Aguardando cliente</span>'
+  return ''
+}
+function ensureSubfilters(){
+  let box=$('#q-subfilters')
+  if(!box){
+    box=document.createElement('div')
+    box.id='q-subfilters'
+    box.className='q-subfilters'
+    $('#filters')?.after(box)
+  }
+  const sDict=sectorDict()
+  if(qSector&&!(qSector in sDict))qSector=''
+  const showSector=admin()||userSectorIds(state.me).length>1
+  const services=[...new Set(state.chats.map(c=>String(c.service||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'))
+  if(qService&&!services.includes(qService))qService=''
+  const sectorHtml=showSector?`<select id="q-sector" aria-label="Filtrar por setor">${options({'':'Setor',...sDict},qSector)}</select>`:''
+  const serviceHtml=`<select id="q-service" aria-label="Filtrar por assunto">${options({'':'Assunto',...Object.fromEntries(services.map(s=>[s,s]))},qService)}</select>`
+  const prioHtml=`<select id="q-priority" aria-label="Filtrar por prioridade">${options({'':'Prioridade',urgent:'Urgente',legal:'Prioridade legal',normal:'Normal'},qPriority)}</select>`
+  const sortHtml=btn('toggleSort',qSort==='wait'?'Mais tempo esperando':'Mais recentes','','q-sort-btn',pressed(qSort==='wait'))
+  const nextHtml=sectorHtml+serviceHtml+prioHtml+sortHtml
+  if(box.dataset.key!==nextHtml){
+    box.innerHTML=nextHtml
+    box.dataset.key=nextHtml
+  }
+}
 function queue(){
-  const groups={open:'Abertas',waiting:'Fila',mine:'Minhas',closed:'Encerradas'}
-  const chats=state.chats.filter(c=>!results||results.has(c.id)).sort((a,b)=>b.updatedAt-a.updatedAt)
-  const list=id=>chats.filter(c=>id==='closed'?c.status==='closed':c.status==='open' && (id==='open'||(id==='mine'?c.ownerId===state.me.id||(c.transferPending&&c.pendingOwnerId===state.me.id):!c.ownerId)))
+  ensureSubfilters()
+  const groups={open:'Abertas',waiting:'Fila',unanswered:'Sem resposta',mine:'Minhas',closed:'Encerradas'}
+  const base=state.chats.filter(c=>
+    (!results||results.has(c.id))&&
+    (!qSector||c.sector===qSector)&&
+    (!qService||String(c.service||'').trim()===qService)&&
+    (!qPriority||(c.priority||'normal')===qPriority)
+  )
+  const list=id=>base.filter(c=>{
+    if(id==='closed')return c.status==='closed'
+    if(c.status!=='open')return false
+    if(id==='open')return true
+    if(id==='waiting')return !c.ownerId
+    if(id==='unanswered')return isChatAwaiting(c)
+    if(id==='mine')return c.ownerId===state.me.id||(c.transferPending&&c.pendingOwnerId===state.me.id)
+    return true
+  })
+  const shown=list(filter)
+  if(qSort==='wait'){
+    shown.sort((a,b)=>{
+      const dp=priorityRank(a.priority)-priorityRank(b.priority)
+      if(dp!==0)return dp
+      const wa=chatWaitingSince(a),wb=chatWaitingSince(b)
+      if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
+      if(wa!==null&&wb===null)return -1
+      if(wa===null&&wb!==null)return 1
+      return (b.updatedAt||0)-(a.updatedAt||0)
+    })
+  }else{
+    shown.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
+  }
   $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+' '+list(id).length,id,'',pressed(filter===id))).join('')
-  $('#list').innerHTML=list(filter).map(c=>{
+  $('#list').innerHTML=shown.map(c=>{
     const m=c.messages.at(-1)
     const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
+    const prio=priorityBadge(c)
+    const wait=waitBadge(c)
     const pend=pendingBadge(c)
+    const badges=prio+wait+pend+svc
     const preview=m?.deletedAt?'Mensagem apagada':m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone
     return btn('chat',`${avatarHtml(c)}<span class="summary"><strong>${esc(c.name||c.phone)}</strong>
-      <small>${sectors[c.sector]} · ${esc(user(c.ownerId))} · ${date(c.updatedAt)}</small>
-      ${pend}${svc}
+      <small>${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))} · ${date(c.updatedAt)}</small>
+      ${badges?`<span class="q-badges">${badges}</span>`:''}
       <small>${typing(c)||esc(preview)}</small></span>`,c.id,'row',pressed(c.id===chatId))
   }).join('')||empty('Nenhuma conversa nesta lista.')
   observeAvatars($('#list'))
@@ -751,11 +932,135 @@ function messageMarkers(m){
   if(m.editedAt)return ` · <span class="tag-pill" title="Editada em ${esc(date(m.editedAt))}">Editada</span>`
   return ''
 }
+function flashBubble(el){
+  if(!el)return
+  el.classList.remove('quote-flash')
+  void el.offsetWidth
+  el.classList.add('quote-flash')
+  setTimeout(()=>el.classList.remove('quote-flash'),950)
+}
+function updateThreadSearchMatches(scrollToCurrent=false){
+  const countEl=$('#thread-q-count')
+  const marks=[...($('#history')?.querySelectorAll('mark.hl')||[])]
+  marks.forEach(m=>m.classList.remove('hl-active'))
+  if(!threadSearchQuery.trim()){
+    if(countEl)countEl.textContent='0'
+    return
+  }
+  if(!marks.length){
+    threadMatchIdx=0
+    if(countEl)countEl.textContent='0'
+    return
+  }
+  threadMatchIdx=((threadMatchIdx%marks.length)+marks.length)%marks.length
+  const cur=marks[threadMatchIdx]
+  cur.classList.add('hl-active')
+  if(countEl)countEl.textContent=`${threadMatchIdx+1}/${marks.length}`
+  if(scrollToCurrent){
+    cur.scrollIntoView({behavior:'smooth',block:'center'})
+    flashBubble(cur.closest('.bubble'))
+  }
+}
+function matchingShortcuts(query=''){
+  const c=chat()
+  const all=Array.isArray(state?.shortcuts)?state.shortcuts:[]
+  const q=String(query||'').replace(/^\/+/,'').trim().toLowerCase()
+  return all
+    .filter(s=>!q||String(s.key||'').toLowerCase().includes(q)||String(s.text||'').toLowerCase().includes(q))
+    .sort((a,b)=>{
+      const am=c&&a.sector===c.sector?0:1
+      const bm=c&&b.sector===c.sector?0:1
+      if(am!==bm)return am-bm
+      return String(a.key||'').localeCompare(String(b.key||''),'pt-BR')
+    })
+}
+function renderSlashMenu(){
+  const menu=$('#slash-menu')
+  if(!menu)return
+  if(!slashOpen||mode!=='send'){
+    menu.hidden=true
+    menu.replaceChildren()
+    return
+  }
+  const ta=$('#compose textarea')
+  const q=ta&&ta.value.startsWith('/')?ta.value.slice(1):''
+  const items=matchingShortcuts(q)
+  if(slashIndex>=items.length)slashIndex=0
+  if(slashIndex<0)slashIndex=Math.max(0,items.length-1)
+  const listHtml=items.length
+    ? items.map((s,i)=>`<button type="button" class="slash-item" data-do="pickSlash" data-id="${esc(s.id)}" aria-selected="${i===slashIndex}"><div class="slash-item-head"><strong class="mono">/${esc(s.key)}</strong><span class="tag-pill">${esc(sectorLabel(s.sector))}</span></div><small>${esc(s.text)}</small></button>`).join('')
+    : '<div class="slash-empty">Nenhum modelo encontrado.</div>'
+  menu.innerHTML=`<div class="slash-list" role="listbox" aria-label="Modelos rápidos">${listHtml}</div><div class="slash-foot"><small>↑↓ navegar · Enter inserir · Esc fechar</small>${btn('manageShortcuts','Gerenciar modelos','','ghost-sm')}</div>`
+  menu.hidden=false
+}
+function applySlashShortcut(sc){
+  const ta=$('#compose textarea')
+  if(!ta||!sc)return
+  ta.value=ta.value.startsWith('/')||!ta.value.trim()?sc.text:ta.value.trimEnd()+'\n'+sc.text
+  if(chatId)drafts.set(chatId+':send',ta.value)
+  slashOpen=false
+  slashIndex=0
+  renderSlashMenu()
+  ta.focus()
+  try{ta.setSelectionRange(ta.value.length,ta.value.length)}catch{}
+}
+function ensureThreadBanners(){
+  let box=$('#thread-banners')
+  if(!box){
+    box=document.createElement('div')
+    box.id='thread-banners'
+    box.innerHTML='<div id="handover-slot"></div><div id="thread-search-slot"></div>'
+    $('#history')?.before(box)
+  }
+  return box
+}
+function renderThreadBanners(c){
+  const box=ensureThreadBanners()
+  const hSlot=box.querySelector('#handover-slot')
+  const sSlot=box.querySelector('#thread-search-slot')
+  if(!c){
+    hSlot.replaceChildren();delete hSlot.dataset.key
+    sSlot.replaceChildren()
+    return
+  }
+  const hHtml=c.status==='open'&&String(c.transferNote||'').trim()
+    ? `<div class="handover-banner" role="note" aria-label="Resumo de passagem"><div class="handover-head"><strong>Resumo de passagem</strong><small>Por ${esc(user(c.transferBy))}${c.transferFromSector?' · de '+esc(sectorLabel(c.transferFromSector)):''}${c.transferAt?' · '+date(c.transferAt):''}</small></div><p>${esc(c.transferNote.trim())}</p></div>`
+    : ''
+  if(hSlot.dataset.key!==hHtml){hSlot.innerHTML=hHtml;hSlot.dataset.key=hHtml}
+  if(threadSearchOpen){
+    if(!sSlot.querySelector('.thread-search')){
+      sSlot.innerHTML=`<div class="thread-search"><input type="search" id="thread-q" value="${esc(threadSearchQuery)}" placeholder="Buscar nesta conversa…" aria-label="Buscar nesta conversa"><span class="thread-search-count" id="thread-q-count">0</span>${btn('threadSearchPrev','▲','','ghost-sm','aria-label="Ocorrência anterior" title="Anterior"')}${btn('threadSearchNext','▼','','ghost-sm','aria-label="Próxima ocorrência" title="Próxima"')}${btn('toggleThreadSearch','×','','ghost-sm','aria-label="Fechar busca" title="Fechar busca"')}</div>`
+      const inp=$('#thread-q')
+      inp.oninput=()=>{
+        threadSearchQuery=inp.value
+        threadMatchIdx=0
+        thread()
+        updateThreadSearchMatches(true)
+      }
+      inp.onkeydown=e=>{
+        if(e.key==='Enter'){
+          e.preventDefault()
+          threadMatchIdx+=e.shiftKey?-1:1
+          updateThreadSearchMatches(true)
+        }else if(e.key==='Escape'){
+          e.preventDefault()
+          threadSearchOpen=false
+          threadSearchQuery=''
+          threadMatchIdx=0
+          thread()
+        }
+      }
+    }
+  }else if(sSlot.childElementCount){
+    sSlot.replaceChildren()
+  }
+}
 function thread(){
   const c=chat(),log=$('#history'),foot=$('footer')
   $('#desk').classList.toggle('active',!!c)
   if(!c){
     $('header').replaceChildren()
+    renderThreadBanners(null)
     foot.replaceChildren()
     log.innerHTML=empty('Selecione uma conversa para começar.')
     delete log.dataset.id
@@ -766,32 +1071,49 @@ function thread(){
   const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
   const pend=pendingBadge(c)
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<button type="button" class="proto-chip" data-do="copyProtocol" data-id="${esc(c.id)}" title="Copiar protocolo de atendimento" aria-label="Copiar protocolo de atendimento ${esc(c.protocol.trim())}"><span>Protocolo de atendimento: ${esc(c.protocol.trim())}</span>${iconSvg('copy')}</button>`:''
+  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa" '+pressed(threadSearchOpen))
   const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id)+btn('archive',iconSvg('eye'),c.id,'icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"'):''
   const claimLabel=c.transferPending?(c.pendingOwnerId===state.me.id?'Aceitar transferência':'Assumir da fila'):'Assumir'
+  const prio=['normal','legal','urgent'].includes(c.priority)?c.priority:'normal'
+  const canChangePrio=c.status==='open'&&(admin()||!c.ownerId||c.ownerId===state.me.id)
+  const prioHtml=canChangePrio
+    ? btn('priority',prio==='normal'?'Prioridade: Normal':PRIORITY_LABELS[prio],c.id,'prio-btn prio-'+prio,'title="Alterar prioridade"')
+    : priorityBadge(c)
+  const declineBtn=canDeclineTransfer(c)?btn('declineTransfer','Recusar',c.id):''
+  const releaseBtn=writable&&c.ownerId?btn('release','Devolver à fila',c.id):''
   $('header').innerHTML=`<div class="row"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
     ${avatarHtml(c)}
-    <div class="summary"><strong>${esc(c.name)}</strong><small>${esc(c.phone)} · ${sectors[c.sector]} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
-    ${histBtn}${btn('edit','Ficha')}</div><div class="wrap">
-    ${c.status==='closed'?btn('reopen','Reabrir'):(canClaim(c)?btn('claim',claimLabel,'','primary'):'')+(writable?btn('transfer','Transferir')+btn('close','Encerrar'):'')}
-    ${pend}${proto}${svc}
+    <div class="summary"><strong>${esc(c.name)}</strong><small>${esc(c.phone)} · ${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
+    ${searchBtn}${histBtn}${btn('edit','Ficha')}</div><div class="wrap">
+    ${c.status==='closed'?btn('reopen','Reabrir'):(canClaim(c)?btn('claim',claimLabel,'','primary'):'')+declineBtn+(writable?btn('transfer','Transferir')+releaseBtn+btn('close','Encerrar'):'')}
+    ${prioHtml}${pend}${proto}${svc}
     ${c.tags.map(t=>'<small>#'+esc(t)+'</small>').join('')}</div>`
   observeAvatars($('header'))
+  renderThreadBanners(c)
   const bottom=changed || log.scrollHeight-log.clientHeight-log.scrollTop<65
   log.dataset.id=c.id
   if(changed)log.replaceChildren()
+  const activeSearch=threadSearchOpen?threadSearchQuery.trim():''
   c.messages.forEach((m,i)=>{
     const isAuto=m.direction==='out'&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
     const from=authorOf(m,c,false)
     const showMenu=c.status==='open'&&m.direction==='out'&&!m.deletedAt&&!!(m.canEdit||m.canDelete)
     const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">${iconSvg('more')}</summary><div class="msg-menu-list" role="menu">${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
+    const replyBtn=writable&&m.direction!=='note'&&!m.deletedAt&&m.id?btn('replyMsg',iconSvg('reply',14),m.id,'msg-reply-btn','aria-label="Responder mensagem" title="Responder"'):''
+    const quoteHtml=!m.deletedAt&&m.replyTo
+      ? `<button type="button" class="quote-box" data-do="jumpMsg" data-id="${esc(m.replyTo.id||'')}"><strong>${esc(m.replyTo.authorName||'Mensagem')}</strong><span>${esc(m.replyTo.text||'Anexo')}</span></button>`
+      : ''
     const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
+    const textHtml=m.text?`<p>${activeSearch?highlightEsc(m.text,activeSearch):esc(m.text)}</p>`:''
     const bodyHtml=m.deletedAt
       ? '<p class="msg-deleted">Mensagem apagada</p>'
-      : `${isContact?'':(m.text?`<p>${esc(m.text)}</p>`:'')}${mediaHtml(m.media,m.kind,m.text)}`
-    const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${menuHtml}</div>${bodyHtml}<small>${date(m.at)} ${receipts[m.status]||''}${messageMarkers(m)}</small>`
+      : `${quoteHtml}${isContact?'':textHtml}${mediaHtml(m.media,m.kind,m.text)}`
+    const headActions=replyBtn||menuHtml?`<span class="msg-head-actions">${replyBtn}${menuHtml}</span>`:''
+    const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${headActions}</div>${bodyHtml}<small>${date(m.at)} ${receipts[m.status]||''}${messageMarkers(m)}</small>`
     const node=log.children[i]||log.appendChild(document.createElement('article'))
     const menuUp=i>=Math.max(1,c.messages.length-2)?' menu-up':''
     const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')+menuUp
+    node.dataset.msgId=m.id||''
     if(node.contentKey!==html||node.className!==cls){
       node.className=cls
       node.innerHTML=html
@@ -799,6 +1121,7 @@ function thread(){
     }
   })
   while(log.children.length>c.messages.length)log.lastChild.remove()
+  if(threadSearchOpen)updateThreadSearchMatches(false)
   const sig=signatureOf(state.me)
   if(!writable){
     let msg='Assuma para responder.'
@@ -815,21 +1138,36 @@ function thread(){
       ? `<small class="compose-sign">Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe</small>`
       : `<small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong></small>`
     foot.innerHTML=`<form id="compose" data-form="compose" data-mode="${mode}" class="${note?'private':''}">
+      <div id="compose-reply"></div>
       <div id="compose-attach"></div>
+      <div id="slash-menu" class="slash-menu" hidden></div>
       <input type="file" id="compose-file" hidden>
-      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente ou cole uma imagem (Ctrl+V)…'}"></textarea>
+      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, digite / para modelos ou cole uma imagem (Ctrl+V)…'}"></textarea>
       ${signHint}
-      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
+      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('toggleSlash','/','','icon-btn slash-trigger','aria-label="Modelos rápidos (/)" title="Modelos rápidos (/)"')+btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
     const ta=$('#compose textarea')
     const savedDraft=drafts.get(c.id+':'+mode)||''
     if(savedDraft)ta.value=savedDraft
-    ta.oninput=()=>{drafts.set(c.id+':'+mode,ta.value)}
+    ta.oninput=()=>{
+      drafts.set(c.id+':'+mode,ta.value)
+      if(mode==='send'){
+        if(ta.value.startsWith('/')){slashOpen=true;slashIndex=0;renderSlashMenu()}
+        else if(slashOpen){slashOpen=false;renderSlashMenu()}
+      }
+    }
     ta.onpaste=e=>{
       if(mode==='note')return
       const file=[...(e.clipboardData?.files||[])][0]
       if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{pendingFile=file;renderComposerBars()}}
     }
     ta.onkeydown=e=>{
+      if(slashOpen&&mode==='send'){
+        const items=matchingShortcuts(ta.value.startsWith('/')?ta.value.slice(1):'')
+        if(e.key==='ArrowDown'){e.preventDefault();if(items.length){slashIndex=(slashIndex+1)%items.length;renderSlashMenu()}return}
+        if(e.key==='ArrowUp'){e.preventDefault();if(items.length){slashIndex=(slashIndex-1+items.length)%items.length;renderSlashMenu()}return}
+        if(e.key==='Escape'){e.preventDefault();slashOpen=false;renderSlashMenu();return}
+        if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&items.length){e.preventDefault();applySlashShortcut(items[slashIndex]||items[0]);return}
+      }
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
         e.preventDefault()
         if(busy)return
@@ -846,6 +1184,7 @@ function thread(){
       renderComposerBars()
     }
     renderComposerBars()
+    renderSlashMenu()
   }else{
     const signEl=$('#compose .compose-sign')
     if(signEl){
@@ -854,8 +1193,10 @@ function thread(){
         : `Assinatura ao cliente: <strong>${esc(sig)}</strong>`
       if(signEl.innerHTML!==nextSign)signEl.innerHTML=nextSign
     }
+    renderComposerBars()
+    if(slashOpen)renderSlashMenu()
   }
-  if(bottom)log.scrollTop=log.scrollHeight
+  if(bottom&&!activeSearch)log.scrollTop=log.scrollHeight
 }
 const field=(label,key,value='',type='text',extra='required')=>`<label>${label}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`
 const area=(label,key,text,extra='',max=8192)=>`<label>${label}<textarea rows="4" maxlength="${max}" name="${key}" ${extra}>${esc(text)}</textarea></label>`
@@ -884,9 +1225,31 @@ dialog.onclose=()=>{
     returnFocus=null
   }
 }
+function servicesDatalistHtml(){
+  const items=(state?.settings?.services||[]).map(s=>String(s?.label||'').trim()).filter(Boolean)
+  return `<datalist id="notare-services-list">${[...new Set(items)].map(l=>`<option value="${esc(l)}"></option>`).join('')}</datalist>`
+}
 function owners(){
-  const sector=$('dialog select[name=sector]').value
-  $('dialog select[name=ownerId]').innerHTML=options({'':'Fila do setor',...Object.fromEntries(state.users.filter(u=>u.active&&(u.role===sector||u.role==='admin')).map(u=>[u.id,identityOf(u.name,u.jobTitle)]))})
+  const sector=$('dialog select[name=sector]')?.value
+  const ownerSel=$('dialog select[name=ownerId]')
+  if(!sector||!ownerSel)return
+  const rankAvail=u=>{
+    if(!u.active||u.online===false)return 3
+    if(u.availability==='pause')return 1
+    if(u.availability==='lunch')return 2
+    return 0
+  }
+  const eligible=state.users
+    .filter(u=>u.active&&userHasSector(u,sector))
+    .sort((a,b)=>(rankAvail(a)-rankAvail(b))||(userOpenCount(a)-userOpenCount(b))||String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))
+  const map={'':'Fila do setor'}
+  for(const u of eligible){
+    const pm=userPresenceMeta(u)
+    const count=userOpenCount(u)
+    const countTxt=count===1?'1 aberto':count+' abertos'
+    map[u.id]=`${pm.dot} ${identityOf(u.name,u.jobTitle)} · ${pm.label} · ${countTxt}`
+  }
+  ownerSel.innerHTML=options(map,'')
 }
 function updateUserSigPreview(){
   const form=$('dialog form[data-form="user"]')
@@ -905,12 +1268,16 @@ function updateProfileSigPreview(){
 function ficha(c){
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<div class="meta-row"><small>Protocolo de atendimento</small><div class="row"><strong class="mono">${esc(c.protocol.trim())}</strong>${btn('copyProtocol','Copiar',c.id,'ghost-sm')}</div></div>`:''
   const svc=typeof c.service==='string'&&c.service.trim()?`<div class="meta-row"><small>Serviço selecionado</small><span class="svc-pill">${esc(c.service.trim())}</span></div>`:''
+  const detailsHtml=hasHistoryContract(c)
+    ? `<label>Assunto / Serviço<input type="text" name="service" maxlength="100" list="notare-services-list" value="${esc(c.service||'')}" placeholder="Ex.: Procuração, Escritura…"></label>${servicesDatalistHtml()}${select('Prioridade','priority',PRIORITY_LABELS,c.priority||'normal')}`
+    : ''
   modal('edit','Ficha do cliente',`<div class="row">${avatarHtml(c,'avatar-lg')}<div class="summary"><strong>${esc(c.name||c.phone)}</strong><small>${esc(c.phone)}</small></div></div>
     ${proto}${svc}
     ${field('Nome','name',c.name)}${field('CPF / CNPJ','cpf',c.cpf,'text','maxlength="32"')}
+    ${detailsHtml}
     ${field('Etiquetas separadas por vírgula','tags',c.tags.join(', '),'text','')}
     <small>Registre apenas os dados necessários. Confira a identidade antes de compartilhar documentos.</small>`,c.id,editable(c)?'Salvar':'')
-  if(!editable(c))dialog.querySelectorAll('input').forEach(el=>el.disabled=true)
+  if(!editable(c))dialog.querySelectorAll('input,select').forEach(el=>el.disabled=true)
   observeAvatars(dialog)
 }
 function mergeHistory(chatMessages,remoteMessages,{excludeNotes=false}={}){
@@ -1375,7 +1742,7 @@ function renderArchiveDetail(scrollMode='keep'){
   }
   renderArchiveFooter(sel,linkedChat)
 }
-const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',profile:'Atualizou perfil',removeAvatar:'Removeu foto de perfil',avatar:'Atualizou foto de perfil',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
+const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',release:'Devolveu à fila',declineTransfer:'Recusou transferência',reassign:'Redistribuiu atendimento',transferTimeout:'Tempo limite de transferência',availability:'Alterou disponibilidade',sector:'Configurou setor',deleteSector:'Removeu setor',priority:'Alterou prioridade',service:'Alterou assunto',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',profile:'Atualizou perfil',removeAvatar:'Removeu foto de perfil',avatar:'Atualizou foto de perfil',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
 function formatAuditAction(raw){
   if(actions[raw])return actions[raw]
   if(raw.startsWith('editMessage '))return raw.endsWith('failed')?'Falha ao editar mensagem':'Editou mensagem'
@@ -1383,17 +1750,30 @@ function formatAuditAction(raw){
   return raw
 }
 function serviceRowHtml(item,index,total){
-  const sec=sectors[item.sector]?item.sector:'triagem'
+  const sDict=sectorDict()
+  const sec=sDict[item.sector]?item.sector:'triagem'
   return `<div class="svc-row">
     <span class="svc-num" aria-hidden="true">${index+1}</span>
     <input type="text" name="serviceLabel" required maxlength="100" value="${esc(item.label)}" placeholder="Ex.: Reconhecimento de firma" aria-label="Nome do serviço ${index+1}">
-    <select name="serviceSector" aria-label="Setor do serviço ${index+1}">${options(sectors,sec)}</select>
+    <select name="serviceSector" aria-label="Setor do serviço ${index+1}">${options(sDict,sec)}</select>
     <div class="svc-actions">
       ${btn('svcUp',iconSvg('up'),String(index),'',index===0?'disabled aria-label="Mover serviço para cima"':'aria-label="Mover serviço para cima"')}
       ${btn('svcDown',iconSvg('down'),String(index),'',index===total-1?'disabled aria-label="Mover serviço para baixo"':'aria-label="Mover serviço para baixo"')}
       ${btn('svcDel','Remover',String(index),'','aria-label="Remover serviço"')}
     </div>
   </div>`
+}
+function syncFlowSectorSelects(){
+  const flowForm=$('#flow-settings')
+  if(!flowForm)return
+  const sDict=sectorDict()
+  const key=JSON.stringify(sDict)
+  if(flowForm.dataset.sectorKey===key)return
+  flowForm.dataset.sectorKey=key
+  for(const sel of flowForm.querySelectorAll('select[name=serviceSector]')){
+    const cur=sDict[sel.value]?sel.value:'triagem'
+    sel.innerHTML=options(sDict,cur)
+  }
 }
 function readFlowServices(form){
   if(!form)return []
@@ -1432,11 +1812,21 @@ function updateFlowPreview(){
   if(cEl)cEl.textContent=claimPreview
 }
 const pageHead=(titleText,actionHtml='',eyebrow='NOTARE · GESTÃO')=>`<div class="page-head"><div class="page-head-title"><span class="eyebrow">${esc(eyebrow)}</span><h1>${esc(titleText)}</h1></div>${actionHtml?`<div class="page-head-actions">${actionHtml}</div>`:''}</div>`
+function shortcutsListHtml(list){
+  if(!list.length)return '<small>Nenhum modelo rápido cadastrado ainda. Use “+ Novo modelo” para criar respostas acessíveis com /.</small>'
+  return list.map(sc=>`<div class="shortcut-row"><div class="shortcut-meta"><div class="row"><strong class="mono">/${esc(sc.key)}</strong><span class="tag-pill">${esc(sectorLabel(sc.sector))}</span></div><small>${esc(sc.text)}</small></div><div class="row shortcut-actions">${btn('shortcut','Editar',sc.id,'ghost-sm')}${btn('deleteShortcut','Excluir',sc.id,'ghost-sm danger')}</div></div>`).join('')
+}
+function openShortcutsModal(){
+  if(!state)return
+  const list=Array.isArray(state.shortcuts)?state.shortcuts:[]
+  modal('shortcutsManage','Modelos rápidos (/)',`<div class="row"><small>Digite / no campo de mensagem para inserir rapidamente.</small>${btn('shortcut','+ Novo modelo','','primary ghost-sm')}</div><div class="stack shortcut-modal-list">${shortcutsListHtml(list)}</div>`,'','')
+}
 function management(){
   const {wa,settings:s}=state
   const page=$('#page')
   if(view==='config'){
     if(!$('#settings')){
+      const sDict=sectorDict()
       const flowHtml=hasFlowContract(state)?`
       <form class="stack cfg-card" id="flow-settings" data-form="settings">
         <div class="row"><h2>Automação de atendimento</h2><span id="flow-status-pill" class="status-pill${s.flowEnabled?' on':''}">${s.flowEnabled?'Automação ativa':'Desligada (opt-in)'}</span></div>
@@ -1445,10 +1835,12 @@ function management(){
         ${area('Mensagem de boas-vindas','welcomeText',s.welcomeText??'','placeholder="Olá! Bem-vindo ao Tabelionato Notare. Escolha uma opção abaixo:"',2048)}
         <div class="stack">
           <div class="row"><h3>Serviços numerados roteados</h3>${btn('svcAdd','+ Adicionar serviço')}</div>
-          <small>Cada número responde automaticamente e direciona a conversa ao setor escolhido (Notas, Protesto ou Triagem).</small>
+          <small>Cada número responde automaticamente e direciona a conversa ao setor escolhido.</small>
           <div id="flow-services" class="svc-list"></div>
         </div>
         ${area('Saudação ao assumir atendimento (independe do menu; use {nome} para nome e função)','claimText',s.claimText??'','placeholder="Olá! Sou {nome} e darei continuidade ao seu atendimento."',2048)}
+        <label>Tempo limite de aceite de transferência (min)<input type="number" name="transferTimeoutMin" min="0" max="120" step="1" value="${esc(s.transferTimeoutMin??0)}"></label>
+        <small>0 desativa. Se expirar, a conversa volta automaticamente para a fila livre do setor.</small>
         <div class="callout"><strong>Saudação ao assumir e transferências:</strong> a saudação acima é enviada sempre que alguém assume ou aceita a conversa com o WhatsApp online, sem depender do menu inicial. Ao transferir, o cliente recebe aviso de encaminhamento e a conversa aguarda aceite explícito (via Assumir) do atendente designado ou da fila.</div>
         <div class="callout"><strong>Avaliação opcional no fechamento:</strong> quando a automação estiver ativa e o atendimento for encerrado, o cliente recebe uma solicitação opcional para avaliar o atendimento (nota de 1 a 5). A resposta é facultativa e não condiciona nenhum serviço do cartório.</div>
         <div class="preview-box" aria-live="polite">
@@ -1459,16 +1851,31 @@ function management(){
         <button class="primary">Salvar automação</button>
       </form>`:''
       page.innerHTML=`<div class="stack">${pageHead(tabs.config)}<div id="channel" class="cfg-card stack"></div>
+      <section id="sectors-card" class="cfg-card stack">
+        <h2>Setores de atendimento</h2>
+        <small>Crie, renomeie ou remova setores da unidade. O setor Triagem é obrigatório.</small>
+        <form id="sector-add-form" data-form="sector" class="row sector-add-form">
+          <input type="text" name="label" required maxlength="60" placeholder="Nome do novo setor (ex.: Registro Civil)" aria-label="Nome do novo setor">
+          <button class="primary">+ Adicionar setor</button>
+        </form>
+        <div id="sectors-list" class="stack sector-list"></div>
+      </section>
       <form class="stack cfg-card" id="settings" data-form="settings">
       <h2>Fora do expediente</h2><small>Horário da Bahia. Ao ativar, o sistema responderá automaticamente fora do intervalo.</small>
       <div class="wrap">${field('Abertura','start',s.start,'time')}${field('Fechamento','end',s.end,'time')}</div>
       ${area('Resposta automática','awayText',s.awayText)}
       ${check('awayEnabled',s.awayEnabled,'Ativar resposta automática')}
-      <button class="primary">Salvar configurações</button></form>${flowHtml}</div>`
+      <button class="primary">Salvar configurações</button></form>${flowHtml}
+      <section id="shortcuts-card" class="cfg-card stack">
+        <div class="row"><h2>Modelos rápidos (/)</h2>${btn('shortcut','+ Novo modelo','','primary ghost-sm')}</div>
+        <small>Respostas padronizadas acessíveis ao digitar / no campo de mensagem do atendimento.</small>
+        <div id="shortcuts-list" class="stack"></div>
+      </section></div>`
       if(hasFlowContract(state)){
-        const initial=(Array.isArray(s.services)?s.services:[]).map(x=>({label:String(x?.label??''),sector:sectors[x?.sector]?x.sector:'triagem'}))
+        const initial=(Array.isArray(s.services)?s.services:[]).map(x=>({label:String(x?.label??''),sector:sDict[x?.sector]?x.sector:'triagem'}))
         renderFlowServices(initial)
         const flowForm=$('#flow-settings')
+        flowForm.dataset.sectorKey=JSON.stringify(sDict)
         flowForm.oninput=updateFlowPreview
         flowForm.onchange=updateFlowPreview
       }
@@ -1478,6 +1885,17 @@ function management(){
       <p>No celular, abra Aparelhos conectados e escolha Conectar aparelho. Não compartilhe o QR.</p>
       <small>Conexão não oficial via Baileys. Há risco de desconexão ou bloqueio.</small>
       ${wa.status==='offline'?btn('connect','Conectar','','primary'):btn('disconnect','Desconectar')}`
+    const secListEl=$('#sectors-list')
+    if(secListEl){
+      const secHtml=sectorList().map(sec=>`<div class="sector-row"><div class="sector-row-info"><strong>${esc(sec.label)}</strong><small class="mono">${esc(sec.id)}</small></div><div class="row sector-row-actions"><button type="button" class="ghost-sm" data-do="renameSector" data-sector-id="${esc(sec.id)}">Renomear</button>${sec.id==='triagem'?'<span class="tag-pill">Obrigatório</span>':`<button type="button" class="ghost-sm danger" data-do="deleteSector" data-sector-id="${esc(sec.id)}">Remover</button>`}</div></div>`).join('')
+      if(secListEl.dataset.key!==secHtml){secListEl.innerHTML=secHtml;secListEl.dataset.key=secHtml}
+    }
+    syncFlowSectorSelects()
+    const scListEl=$('#shortcuts-list')
+    if(scListEl){
+      const scHtml=shortcutsListHtml(Array.isArray(state.shortcuts)?state.shortcuts:[])
+      if(scListEl.dataset.key!==scHtml){scListEl.innerHTML=scHtml;scListEl.dataset.key=scHtml}
+    }
   }
   if(view==='profile'){
     const me=state.me
@@ -1537,8 +1955,19 @@ function management(){
     }
   }
   if(view==='team')page.innerHTML=pageHead(tabs.team,admin()?btn('user','+ Usuário','','primary'):'')+state.users.map(u=>{
-    const meta=[u.login,u.active?'Ativo':'Inativo',state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length+' em atendimento'].filter(Boolean).join(' · ')
-    return `<div class="entry row team-entry">${userAvatarHtml(u)}<div class="team-meta"><div class="team-name-line"><strong>${esc(u.name)}</strong>${u.jobTitle?`<span> · ${esc(u.jobTitle)}</span>`:''} <span class="tag-pill">${roles[u.role]}</span></div><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
+    const pm=userPresenceMeta(u)
+    const openCount=userOpenCount(u)
+    const pendCount=userPendingTransfers(u)
+    const sectorPills=u.role==='admin'
+      ? '<span class="tag-pill">Administração</span>'
+      : userSectorIds(u).map(sid=>`<span class="tag-pill">${esc(sectorLabel(sid))}</span>`).join('')
+    const meta=[
+      u.login,
+      u.active?'Ativo':'Inativo',
+      openCount+' em atendimento',
+      pendCount>0?pendCount+(pendCount===1?' transferência pendente':' transferências pendentes'):''
+    ].filter(Boolean).join(' · ')
+    return `<div class="entry row team-entry">${userAvatarHtml(u)}<div class="team-meta"><div class="team-name-line"><strong>${esc(u.name)}</strong>${u.jobTitle?`<span> · ${esc(u.jobTitle)}</span>`:''} ${sectorPills} <span class="avail-pill ${pm.cls}">${pm.dot} ${pm.label}</span></div><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
   }).join('')
   if(view==='audit')page.innerHTML=pageHead(tabs.audit)+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
 }
@@ -1846,30 +2275,169 @@ async function click(cmd,id,btnEl){
       if(value && !confirm('Descartar rascunho e mudar o tipo de mensagem?'))return
       if(chatId)drafts.delete(chatId+':'+mode)
       pendingFile=null
+      replyTarget=null
+      slashOpen=false
+      slashIndex=0
       if(recorder?.scope==='main')stopRecording(true)
       mode=mode==='send'?'note':'send'
       thread();return $('#compose textarea')?.focus()
     }
+    case 'toggleSort':
+      qSort=qSort==='wait'?'recent':'wait'
+      return queue()
+    case 'toggleThreadSearch':{
+      if(!c)return
+      threadSearchOpen=!threadSearchOpen
+      if(!threadSearchOpen){threadSearchQuery='';threadMatchIdx=0}
+      thread()
+      if(threadSearchOpen)$('#thread-q')?.focus()
+      return
+    }
+    case 'threadSearchPrev':
+      threadMatchIdx--
+      return updateThreadSearchMatches(true)
+    case 'threadSearchNext':
+      threadMatchIdx++
+      return updateThreadSearchMatches(true)
+    case 'replyMsg':{
+      if(!c||!editable(c))return
+      const m=c.messages.find(x=>x.id===id)
+      if(!m||m.direction==='note'||m.deletedAt)return
+      if(mode==='note'){mode='send';thread()}
+      replyTarget={id:m.id,authorName:authorOf(m,c,false),text:(m.text||m.media?.name||'Anexo').slice(0,240)}
+      renderComposerBars()
+      $('#compose textarea')?.focus()
+      return
+    }
+    case 'clearReply':
+      replyTarget=null
+      return renderComposerBars()
+    case 'jumpMsg':{
+      if(!id){notice('Mensagem original não está nesta conversa.');return}
+      const target=$('#history')?.querySelector(`article[data-msg-id="${CSS.escape(id)}"]`)
+      if(!target){notice('Mensagem citada não encontrada nesta conversa.');return}
+      target.scrollIntoView({behavior:'smooth',block:'center'})
+      flashBubble(target)
+      return
+    }
+    case 'toggleSlash':{
+      if(mode!=='send')return
+      slashOpen=!slashOpen
+      slashIndex=0
+      renderSlashMenu()
+      if(slashOpen)$('#compose textarea')?.focus()
+      return
+    }
+    case 'pickSlash':{
+      const sc=(state?.shortcuts||[]).find(s=>s.id===id)
+      if(sc)applySlashShortcut(sc)
+      return
+    }
+    case 'manageShortcuts':
+      slashOpen=false
+      renderSlashMenu()
+      return openShortcutsModal()
+    case 'shortcut':{
+      const sc=(state?.shortcuts||[]).find(s=>s.id===id)||{}
+      const allowed=mySectorDict()
+      const defSec=sc.sector&&allowed[sc.sector]?sc.sector:(chat()?.sector&&allowed[chat().sector]?chat().sector:Object.keys(allowed)[0]||'triagem')
+      return modal('shortcut',id?'Editar modelo rápido':'Novo modelo rápido',
+        select('Setor','sector',allowed,defSec)+
+        field('Palavra-chave (sem /)','key',sc.key||'','text','required maxlength="60" placeholder="Ex.: certidao"')+
+        area('Texto do modelo','text',sc.text||'','required placeholder="Texto inserido ao usar /palavra-chave…"',8192),id,'Salvar modelo')
+    }
+    case 'deleteShortcut':{
+      if(!id||!confirm('Excluir este modelo rápido?'))return
+      await act({action:'deleteShortcut',id})
+      notice('Modelo removido')
+      if(dialog.open&&$('dialog form[data-form="shortcutsManage"]'))openShortcutsModal()
+      return
+    }
+    case 'renameSector':{
+      const secId=btnEl?.dataset.sectorId||id
+      const sec=sectorList().find(s=>s.id===secId)
+      if(!sec)return
+      return modal('sector','Renomear setor',field('Nome do setor','label',sec.label,'text','required maxlength="60"'),sec.id,'Salvar')
+    }
+    case 'deleteSector':{
+      const secId=btnEl?.dataset.sectorId||id
+      if(!secId||secId==='triagem')return
+      if(!confirm(`Remover o setor "${sectorLabel(secId)}"? Conversas encerradas e serviços do fluxo passarão para Triagem.`))return
+      await act({action:'deleteSector',id:secId})
+      notice('Setor removido')
+      return
+    }
+    case 'release':{
+      const target=state?.chats.find(x=>x.id===id)||c
+      if(!target||!editable(target)||!target.ownerId)return
+      return modal('release','Devolver à fila',
+        '<div class="callout">A conversa voltará para a fila livre do setor atual para que outro atendente possa assumi-la.</div>'+
+        area('Nota para a equipe (opcional)','note','','placeholder="Ex.: Aguardando retorno do cliente sobre a escritura…"',1000),
+        target.id,'Devolver à fila')
+    }
+    case 'declineTransfer':{
+      const target=state?.chats.find(x=>x.id===id)||c
+      if(!target||!canDeclineTransfer(target))return
+      const sDict=sectorDict()
+      const hasOrigin=!!(target.transferFromSector&&sDict[target.transferFromSector])
+      const modeOpts=hasOrigin
+        ? {origin:'Devolver ao setor de origem ('+sDict[target.transferFromSector]+')',queue:'Liberar na fila deste setor ('+sectorLabel(target.sector)+')'}
+        : {queue:'Liberar na fila deste setor ('+sectorLabel(target.sector)+')'}
+      return modal('declineTransfer','Recusar transferência',
+        select('Destino da conversa','mode',modeOpts,hasOrigin?'origin':'queue')+
+        area('Motivo (opcional)','reason','','placeholder="Ex.: Assunto pertence a outro setor ou atendente…"',500),
+        target.id,'Confirmar recusa')
+    }
+    case 'priority':{
+      const target=state?.chats.find(x=>x.id===id)||c
+      if(!target||target.status!=='open')return
+      const cur=PRIORITY_ORDER.includes(target.priority)?target.priority:'normal'
+      const next=PRIORITY_ORDER[(PRIORITY_ORDER.indexOf(cur)+1)%PRIORITY_ORDER.length]
+      await act({action:'priority',chatId:target.id,priority:next})
+      notice('Prioridade: '+PRIORITY_LABELS[next])
+      return
+    }
     case 'start':return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
     case 'transfer':
       if(!c)return
-      modal(cmd,'Transferir','<div class="callout">Ao transferir, o cliente receberá aviso de encaminhamento. A conversa ficará aguardando aceite explícito do atendente designado ou da fila pelo botão Assumir.</div>'+select('Setor','sector',sectors,c.sector)+select('Responsável','ownerId',{}),c.id,'Transferir')
+      modal(cmd,'Transferir',
+        '<div class="callout">Ao transferir, o cliente receberá aviso de encaminhamento. A conversa ficará aguardando aceite explícito do atendente designado ou da fila pelo botão Assumir.</div>'+
+        select('Setor','sector',sectorDict(),c.sector)+
+        select('Responsável','ownerId',{})+
+        `<label>Assunto / Serviço<input type="text" name="service" maxlength="100" list="notare-services-list" value="${esc(c.service||'')}" placeholder="Ex.: Procuração, Escritura…"></label>`+
+        servicesDatalistHtml()+
+        select('Prioridade','priority',PRIORITY_LABELS,c.priority||'normal')+
+        '<label>Resumo de passagem (visível à equipe)<textarea name="note" rows="3" maxlength="1000" placeholder="Ex.: Cliente enviou certidão, falta conferir RG do cônjuge…"></textarea></label>',
+        c.id,'Transferir')
       $('dialog select[name=sector]').onchange=owners
       return owners()
     case 'edit':return c&&ficha(c)
     case 'user':{
       const u=state.users.find(t=>t.id===id)||{}
+      const curRole=u.role||'triagem'
+      const checkedSet=new Set(u.id?userSectorIds(u):[curRole==='admin'?'triagem':curRole])
+      const secChecks=sectorList().map(s=>`<label class="sector-check-item"><input type="checkbox" name="sectorCheck" value="${esc(s.id)}" ${checkedSet.has(s.id)?'checked':''}><span>${esc(s.label)}</span></label>`).join('')
       modal(cmd,'Usuário',
         field('Nome completo','name',u.name,'text','required maxlength="120"')+
         field('Função no tabelionato (opcional)','jobTitle',u.jobTitle??'','text','maxlength="120" placeholder="Ex.: Escrevente, Auxiliar de Protesto"')+
         '<div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><strong id="user-sig-preview"></strong></div>'+
         field('Login','login',u.login)+
         field(id?'Nova senha (opcional)':'Senha','password','','password','minlength="8" maxlength="256" autocomplete="new-password" '+(id?'':'required'))+
-        select('Perfil de acesso','role',roles,u.role)+
+        select('Perfil de acesso','role',roleDict(),curRole)+
+        `<fieldset id="user-sectors-box" class="sector-checks"${curRole==='admin'?' hidden':''}><legend>Setores autorizados (multissetor)</legend><div class="sector-checks-grid">${secChecks}</div></fieldset>`+
         check('active',u.active??true,'Ativo'),id)
       const form=$('dialog form[data-form="user"]')
       form.elements.name.oninput=updateUserSigPreview
       form.elements.jobTitle.oninput=updateUserSigPreview
+      form.elements.role.onchange=()=>{
+        const r=form.elements.role.value
+        const box=$('#user-sectors-box')
+        if(box)box.hidden=r==='admin'
+        if(r!=='admin'){
+          const cb=form.querySelector(`input[name="sectorCheck"][value="${CSS.escape(r)}"]`)
+          if(cb)cb.checked=true
+        }
+      }
       updateUserSigPreview()
       return
     }
@@ -1882,6 +2450,22 @@ async function click(cmd,id,btnEl){
 document.addEventListener('error',e=>{
   if(e.target?.classList?.contains('user-avatar-img'))e.target.remove()
 },true)
+document.addEventListener('change',e=>{
+  const availSel=e.target.closest('select[data-avail]')
+  if(availSel&&state){
+    const status=availSel.value
+    act({action:'availability',status})
+      .then(()=>notice('Status atualizado: '+(AVAIL_META[status]?.label||status)))
+      .catch(err=>{
+        notice(err.message)
+        if(state)availSel.value=state.me.availability||'available'
+      })
+    return
+  }
+  if(e.target.id==='q-sector'){qSector=e.target.value;queue();return}
+  if(e.target.id==='q-service'){qService=e.target.value;queue();return}
+  if(e.target.id==='q-priority'){qPriority=e.target.value;queue();return}
+})
 document.addEventListener('click',e=>{
   const speedBtn=e.target.closest('button[data-audio-speed]')
   if(speedBtn){
@@ -1897,6 +2481,7 @@ document.addEventListener('click',e=>{
     return
   }
   if(!e.target.closest('.msg-menu'))document.querySelectorAll('.msg-menu[open]').forEach(d=>d.removeAttribute('open'))
+  if(slashOpen&&!e.target.closest('#compose')){slashOpen=false;renderSlashMenu()}
   const button=e.target.closest('button[data-do]')
   if(button)click(button.dataset.do,button.dataset.id,button).catch(e=>notice(e.message))
 })
@@ -1918,11 +2503,14 @@ document.addEventListener('submit',async e=>{
     const file=pendingFile
     const caption=String(values.text||'').trim()
     try{
-      await uploadMedia({chatId,file,caption,ptt:false})
+      await uploadMedia({chatId,file,caption,ptt:false,replyToId:replyTarget?.id||''})
       pendingFile=null
+      replyTarget=null
+      slashOpen=false
       drafts.delete(chatId+':send')
       if(form.isConnected){form.reset();$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
       renderComposerBars()
+      renderSlashMenu()
       notice('Arquivo enviado')
     }catch(err){notice(err.message)}
     return
@@ -1957,6 +2545,7 @@ document.addEventListener('submit',async e=>{
   if(action==='settings'){
     const awayForm=$('#settings')
     const flowForm=$('#flow-settings')
+    const sDict=sectorDict()
     const payload={
       start:awayForm?awayForm.elements.start.value:values.start,
       end:awayForm?awayForm.elements.end.value:values.end,
@@ -1964,7 +2553,7 @@ document.addEventListener('submit',async e=>{
       awayEnabled:awayForm?!!awayForm.elements.awayEnabled.checked:!!values.awayEnabled
     }
     if(hasFlowContract(state)&&flowForm){
-      const rawServices=readFlowServices(flowForm).map(x=>({label:x.label.trim(),sector:sectors[x.sector]?x.sector:'triagem'}))
+      const rawServices=readFlowServices(flowForm).map(x=>({label:x.label.trim(),sector:sDict[x.sector]?x.sector:'triagem'}))
       if(form===flowForm && rawServices.some(x=>!x.label)){
         notice('Preencha o nome de todos os serviços ou remova os vazios.')
         return
@@ -1973,8 +2562,24 @@ document.addEventListener('submit',async e=>{
       payload.welcomeText=flowForm.elements.welcomeText.value
       payload.claimText=flowForm.elements.claimText.value
       payload.services=rawServices.filter(x=>x.label)
+      if(flowForm.elements.transferTimeoutMin){
+        const ttm=Number(flowForm.elements.transferTimeoutMin.value||0)
+        if(!Number.isInteger(ttm)||ttm<0||ttm>120){notice('Tempo limite de aceite deve ser um número inteiro entre 0 e 120 minutos.');return}
+        payload.transferTimeoutMin=ttm
+      }
     }
     body={action,settings:payload}
+  }
+  if(action==='sector'){
+    const label=String(values.label||'').trim()
+    if(!label){notice('Informe o nome do setor.');return}
+    body={action:'sector',...(id?{id}:{}),label}
+  }
+  if(action==='shortcut'){
+    const key=String(values.key||'').replace(/^\/+/,'').trim()
+    const text=String(values.text||'').trim()
+    if(!key||!text){notice('Informe a palavra-chave e o texto do modelo.');return}
+    body={action:'shortcut',shortcut:{...(id?{id}:{}),sector:values.sector,key,text}}
   }
   if(action==='profile'){
     const cleanName=String(values.name||'').trim()
@@ -2004,10 +2609,19 @@ document.addEventListener('submit',async e=>{
     body.name=cleanName
     body.jobTitle=cleanJob
     body.active=!!values.active
+    delete body.sectorCheck
+    if(body.role!=='admin'){
+      const selected=[...form.querySelectorAll('input[name="sectorCheck"]:checked')].map(el=>el.value)
+      if(!selected.length){notice('Selecione ao menos um setor autorizado.');return}
+      body.sectors=selected
+      body.role=selected.includes(body.role)?body.role:selected[0]
+    }
   }
   if(action==='start')body.phone=values.phone.replace(/\D/g,'')
-  if(action==='compose')body={action:mode,chatId,text:values.text}
-  if(action==='transfer')body={action,chatId:id,sector:values.sector,ownerId:values.ownerId||null}
+  if(action==='compose')body={action:mode,chatId,text:values.text,...(mode==='send'&&replyTarget?.id?{replyToId:replyTarget.id}:{})}
+  if(action==='transfer')body={action,chatId:id,sector:values.sector,ownerId:values.ownerId||null,note:String(values.note||'').trim(),service:String(values.service||'').trim(),priority:values.priority||'normal'}
+  if(action==='release')body={action:'release',chatId:id,note:String(values.note||'').trim()}
+  if(action==='declineTransfer')body={action:'declineTransfer',chatId:id,reason:String(values.reason||'').trim(),mode:values.mode||'queue'}
   if(action==='editMessage')body={action,chatId:form.dataset.chatId||chatId,messageId:id,text:values.text}
   if(action==='edit'){
     const target=state?.chats.find(x=>x.id===id)||chat()
@@ -2015,15 +2629,24 @@ document.addEventListener('submit',async e=>{
     delete body.id
     if(!hasHistoryContract(target))body.protocol=target?.protocol??''
     body.tags=values.tags.split(',').map(t=>t.trim()).filter(Boolean)
+    if(form.elements.service)body.service=String(values.service||'').trim()
+    if(form.elements.priority)body.priority=values.priority||'normal'
   }
   try{
     await act(body)
     if(dialog.contains(form))dialog.close()
     if(action==='compose' && form.isConnected){
       drafts.delete(chatId+':'+mode)
+      replyTarget=null
+      slashOpen=false
       if(form.elements.text.value===values.text)form.reset()
+      renderComposerBars()
+      renderSlashMenu()
       $('#history').scrollTop=$('#history').scrollHeight
       form.elements.text.focus()
+    }else if(action==='sector'&&form.id==='sector-add-form'){
+      form.reset()
+      notice('Setor adicionado')
     }else if(action==='profile'){
       if(form.isConnected){
         form.elements.name.value=state?.me?.name||''
@@ -2035,12 +2658,28 @@ document.addEventListener('submit',async e=>{
       notice(body.newPassword?'Perfil e senha atualizados':'Perfil atualizado')
     }else if(action==='editMessage'){
       notice('Solicitação de edição enviada ao WhatsApp')
+    }else if(action==='release'){
+      notice('Conversa devolvida à fila')
+    }else if(action==='declineTransfer'){
+      notice('Transferência recusada')
     }else if(action!=='login')notice('Alterações salvas')
   }catch(err){
     if(action==='editMessage')notice(err.message||'Falha ao solicitar edição. Não há confirmação de entrega.')
     else notice(err.message)
   }
 })
+setInterval(()=>{
+  if(view!=='desk'||!state||busy)return
+  const now=Date.now()
+  for(const el of document.querySelectorAll('#list .wait-pill[data-wait-since]')){
+    const since=Number(el.dataset.waitSince)
+    if(!since)continue
+    const diff=Math.max(0,now-since)
+    el.textContent='Aguardando · '+formatWaitDuration(diff)
+    el.classList.toggle('warn',diff>=15*60000&&diff<30*60000)
+    el.classList.toggle('danger',diff>=30*60000)
+  }
+},30000)
 window.addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 window.addEventListener('pagehide',lock)
 refresh()

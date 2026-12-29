@@ -3,7 +3,7 @@
 function requireValue(ok,codeHTTP=400,message='Parâmetros do histórico inválidos'){
   if(!ok)throw Object.assign(new Error(message),{codeHTTP})
 }
-function createArchiveApi({db,archive,channel,visible,audit,broadcast}){
+function createArchiveApi({db,archive,channel,visible,userSectors=u=>u.role,audit,broadcast}){
   const lookup=db.prepare('SELECT id,sector FROM chats WHERE phone=?')
   const survey=db.prepare('SELECT 1 FROM survey_inputs WHERE external=?')
   function access(u,phone){
@@ -18,7 +18,7 @@ function createArchiveApi({db,archive,channel,visible,audit,broadcast}){
     if(p==='/api/whatsapp'){
       const offset=Number(params.get('offset')||0)
       requireValue(Number.isSafeInteger(offset)&&offset>=0)
-      const {contacts,more}=archive.list(q,offset,50,u.role==='admin'?null:u.role)
+      const {contacts,more}=archive.list(q,offset,50,u.role==='admin'?null:userSectors(u))
       // Não envie campos extras do arquivo nem referências privadas do transporte.
       return json(200,{contacts:contacts.map(({phone,name,lastAt,preview})=>{
         const chat=access(u,phone)

@@ -1,4 +1,4 @@
-/* Notare · Painel Inicial (Radar do Dia) e Ranking da Equipe. Autor: Henrique (@PoxaRicky) */
+/* Notare · Painel Inicial e Ranking da Equipe · Henrique (@PoxaRicky) · MIT */
 
 const esc = value => String(value ?? '')
   .replaceAll('&', '&amp;')
@@ -48,12 +48,24 @@ export function csv(rows) {
 }
 
 const RANKING_NOTE = 'A média de avaliação reflete apenas a satisfação opcional informada pelos clientes e não representa avaliação de produtividade da equipe.'
-const ROLE_LABELS = { admin: 'Administração', triagem: 'Triagem', notas: 'Notas', protesto: 'Protesto' }
-const SECTOR_LIST = [
-  ['triagem', 'Triagem'],
-  ['notas', 'Notas'],
-  ['protesto', 'Protesto']
-]
+function sectorLabels(state) {
+  const sectors = Array.isArray(state?.sectors) ? state.sectors : [
+    { id: 'triagem', label: 'Triagem' },
+    { id: 'notas', label: 'Notas' },
+    { id: 'protesto', label: 'Protesto' }
+  ]
+  return new Map(sectors.map(({ id, label }) => [id, label || id]))
+}
+
+function sectorIds(user) {
+  return user.sectors?.length ? user.sectors : [user.role].filter(Boolean)
+}
+
+function roleLabel(user, labels) {
+  return user.role === 'admin' ? 'Administração' : sectorIds(user).map(id => labels.get(id) || id).join(' · ')
+}
+
+const priorityOf = c => ['urgent', 'legal'].includes(c.priority) ? c.priority : 'normal'
 const SORT_TABS = [
   ['rating', 'Avaliação'],
   ['finished', 'Finalizados'],
@@ -87,7 +99,7 @@ function paletteIndex(seed) {
 function safeAvatarUrl(raw) {
   if (typeof raw !== 'string') return null
   const s = raw.trim()
-  if (!s || !/^\/(?!\/)[^\s"'<>]+$/.test(s)) return null
+  if (!s || !/^\/(?!\/)[^\\\s"'<>]+$/.test(s)) return null
   return s
 }
 
@@ -146,6 +158,7 @@ function previewOf(chat, lastMsg) {
 
 export function buildRanking(state, sortBy = 'rating') {
   if (!Array.isArray(state?.ranking)) return null
+  const labels = sectorLabels(state)
   const mode = sortBy === 'finished' || sortBy === 'hours' ? sortBy : 'rating'
   const usersById = new Map((Array.isArray(state.users) ? state.users : []).map(u => [u.id, u]))
   const activeOnly = state.ranking.filter(r => r && r.active !== false)
@@ -225,7 +238,10 @@ export function buildRanking(state, sortBy = 'rating') {
       name,
       jobTitle,
       role,
-      roleLabel: ROLE_LABELS[role] || '',
+      roleLabel: roleLabel({ role, sectors: u?.sectors ?? r.sectors }, labels),
+      online: u?.online ?? r.online,
+      availability: u?.availability ?? r.availability,
+      openChats: u?.openChats ?? r.openChats,
       isMe: !!state?.me?.id && r.userId === state.me.id,
       ratingAvg,
       avgText,
@@ -269,6 +285,33 @@ export function buildRanking(state, sortBy = 'rating') {
   }
 }
 
+function buildSupervision(users, chats, labels, now) {
+  const statuses = { available: 'Disponível', pause: 'Em pausa', lunch: 'Almoço', offline: 'Offline' }
+  const team = users.map(u => {
+    const availability = ['pause', 'lunch'].includes(u.availability) ? u.availability : 'available'
+    const statusKind = u.online ? availability : 'offline'
+    const name = u.name || u.id
+    return {
+      id: u.id, name, jobTitle: u.jobTitle || '', initials: initialsOf(name),
+      palette: AVATAR_PALETTES[paletteIndex(u.id)], avatarUrl: safeAvatarUrl(u.avatarUrl),
+      sectorsLabels: roleLabel(u, labels), online: !!u.online, availability,
+      availabilityLabel: statuses[statusKind], statusKind,
+      openChats: u.openChats ?? 0, pendingTransfers: u.pendingTransfers ?? 0
+    }
+  }).sort((a, b) => b.openChats - a.openChats || b.online - a.online || a.name.localeCompare(b.name, 'pt-BR'))
+  const names = new Map(team.map(u => [u.id, u.name]))
+  const pendingTransfers = chats.filter(c => c.transferPending === true).map(c => {
+    const waitMs = Math.max(0, now - (c.transferAt || c.updatedAt || now))
+    return {
+      id: c.id, name: c.name || c.phone || 'Contato', phone: c.phone || '',
+      sector: c.sector, sectorLabel: labels.get(c.sector) || c.sector,
+      pendingOwnerId: c.pendingOwnerId || null, pendingOwnerName: names.get(c.pendingOwnerId) || 'Fila do setor',
+      waitMs, waitText: formatRelativeWait(waitMs), transferNote: c.transferNote || '', priority: priorityOf(c)
+    }
+  }).sort((a, b) => b.waitMs - a.waitMs)
+  return { team, pendingTransfers }
+}
+
 export function buildDashboard(state, now = Date.now()) {
   const safeNow = Number.isFinite(Number(now)) ? Number(now) : Date.now()
   const me = state?.me || {}
@@ -284,7 +327,8 @@ export function buildDashboard(state, now = Date.now()) {
 
   const fullName = String(me.name || '').trim()
   const firstName = fullName.split(/\s+/)[0] || 'equipe'
-  const subtitle = [String(me.jobTitle || '').trim(), ROLE_LABELS[me.role] || ''].filter(Boolean).join(' · ') || 'Equipe Notare'
+  const labels = sectorLabels(state)
+  const subtitle = [String(me.jobTitle || '').trim(), roleLabel(me, labels)].filter(Boolean).join(' · ') || 'Equipe Notare'
 
   const openChats = chats.filter(c => c && c.status !== 'closed')
   const closedCount = chats.length - openChats.length
@@ -295,19 +339,25 @@ export function buildDashboard(state, now = Date.now()) {
   let mine = 0
   let pendingForMe = 0
 
-  const sectorStats = new Map(SECTOR_LIST.map(([id, label]) => [id, { id, label, open: 0, queue: 0, awaiting: 0, pct: 0 }]))
+  for (const c of openChats) {
+    const id = c.sector || 'triagem'
+    if (!labels.has(id)) labels.set(id, id)
+  }
+  const sectorStats = new Map([...labels].map(([id, label]) => [id, { id, label, open: 0, queue: 0, awaiting: 0 }]))
   const attentionCandidates = []
 
   for (const c of openChats) {
     const nonNotes = getOrderedNonNotes(c)
     const lastMsg = nonNotes.length ? nonNotes[nonNotes.length - 1] : null
-    const isAwaiting = !!lastMsg && lastMsg.direction === 'in'
-    const isQueue = !c.ownerId
+    const isAwaiting = c.awaitingReply ?? (lastMsg?.direction === 'in')
+    const isQueue = !c.ownerId && !c.pendingOwnerId
     const isPendingMe = !!me.id && !!c.transferPending && c.pendingOwnerId === me.id
     const isMine = !!me.id && (c.ownerId === me.id || isPendingMe)
 
     let waitSince = Number.isFinite(Number(c.updatedAt)) ? Number(c.updatedAt) : safeNow
-    if (isAwaiting) {
+    if (Number.isFinite(c.waitingSince)) {
+      waitSince = c.waitingSince
+    } else if (isAwaiting) {
       let idx = nonNotes.length - 1
       while (idx > 0 && nonNotes[idx - 1].direction === 'in') idx--
       const firstUnanswered = nonNotes[idx]
@@ -326,36 +376,34 @@ export function buildDashboard(state, now = Date.now()) {
     if (isMine) mine++
     if (isPendingMe) pendingForMe++
 
-    const secKey = sectorStats.has(c.sector) ? c.sector : 'triagem'
+    const secKey = c.sector || 'triagem'
     const secEntry = sectorStats.get(secKey)
     secEntry.open++
     if (isQueue) secEntry.queue++
     if (isAwaiting) secEntry.awaiting++
 
-    let priority = 0
+    const priority = priorityOf(c)
     let reason = ''
     let reasonKind = ''
     if (isPendingMe) {
-      priority = 1
       reason = 'Aceite pendente'
       reasonKind = 'pending'
     } else if (isAwaiting) {
-      priority = 2
       reason = 'Sem resposta'
       reasonKind = 'awaiting'
     } else if (isQueue) {
-      priority = 3
       reason = 'Na fila'
       reasonKind = 'queue'
     }
 
-    if (priority > 0) {
+    if (reason || priority !== 'normal') {
       attentionCandidates.push({
         id: String(c.id || ''),
         name: String(c.name || c.phone || c.id || 'Contato').trim(),
         phone: String(c.phone || ''),
         sector: secKey,
-        sectorLabel: ROLE_LABELS[secKey] || 'Triagem',
+        sectorLabel: secEntry.label,
+        transferNote: c.transferNote || '',
         service: String(c.service || '').trim(),
         priority,
         reason,
@@ -368,8 +416,11 @@ export function buildDashboard(state, now = Date.now()) {
     }
   }
 
+  const order = item => item.reasonKind === 'pending' ? 0
+    : item.priority === 'urgent' ? 1 : item.priority === 'legal' ? 2
+      : item.reasonKind === 'awaiting' ? 3 : 4
   attentionCandidates.sort((a, b) => {
-    if (a.priority !== b.priority) return a.priority - b.priority
+    if (order(a) !== order(b)) return order(a) - order(b)
     if (b.waitMs !== a.waitMs) return b.waitMs - a.waitMs
     return a.name.localeCompare(b.name, 'pt-BR')
   })
@@ -420,6 +471,7 @@ export function buildDashboard(state, now = Date.now()) {
     topRanking: ranking ? ranking.items.slice(0, 3) : [],
     myRank: ranking ? ranking.myRank : null,
     isAdmin: me.role === 'admin',
+    ...(me.role === 'admin' ? { supervision: buildSupervision(activeUsers, openChats, labels, safeNow) } : {}),
     automation: {
       available: hasFlow,
       enabled: flowEnabled,
@@ -616,7 +668,98 @@ function renderRanking(root, state) {
   bindAvatarFallbacks(root)
 }
 
-function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive, navigate }) {
+function priorityPill(priority) {
+  if (priority === 'normal') return ''
+  return `<span class="nt-badge nt-${priority}">${priority === 'urgent' ? 'Urgente' : 'Prioridade legal'}</span>`
+}
+
+function supervisionHtml({ team, pendingTransfers }) {
+  return `<section class="nt-panel nt-sup-card" aria-label="Supervisão ao vivo">
+    <div class="nt-panel-head"><h3>Supervisão ao vivo</h3><span class="nt-live-tag">Equipe agora</span></div>
+    <div class="nt-sup-team">${team.map(u => `
+      <div class="nt-sup-person">
+        <span class="nt-rank-avatar xs" aria-hidden="true">${esc(u.initials)}${avatarImgHtml(u.avatarUrl)}</span>
+        <div class="nt-sup-info">
+          <strong title="${esc([u.name, u.jobTitle, u.sectorsLabels].filter(Boolean).join(' · '))}">${esc(u.name)}</strong>
+          <span><i class="status-dot ${u.statusKind}" aria-hidden="true"></i>${u.availabilityLabel}</span>
+        </div>
+        <div class="nt-sup-load nt-num">
+          <span>${u.openChats} ${u.openChats === 1 ? 'aberto' : 'abertos'}</span>
+          <span>${u.pendingTransfers} ${u.pendingTransfers === 1 ? 'pendente' : 'pendentes'}</span>
+        </div>
+      </div>`).join('')}</div>
+    <h4>Transferências aguardando aceite <span class="nt-count-pill">${pendingTransfers.length}</span></h4>
+    ${pendingTransfers.map(t => `
+      <article class="nt-sup-transfer">
+        <div class="nt-att-top"><strong>${esc(t.name)}</strong>${priorityPill(t.priority)}<span class="nt-att-wait nt-num">${esc(t.waitText)}</span></div>
+        <p>${esc(t.sectorLabel)} · ${esc(t.pendingOwnerName)}</p>
+        ${t.transferNote ? `<p class="nt-att-preview" title="${esc(t.transferNote)}">${esc(t.transferNote)}</p>` : ''}
+        <div class="nt-sup-actions">
+          <button type="button" class="nt-btn sm" data-sup-release="${esc(t.id)}">Liberar na fila</button>
+          <button type="button" class="nt-btn sm" data-sup-toggle="${esc(t.id)}" aria-expanded="false">Redirecionar</button>
+          <button type="button" class="nt-btn sm" data-open-chat="${esc(t.id)}">Abrir</button>
+        </div>
+        <div class="nt-sup-edit" hidden>
+          <select data-sup-sector aria-label="Setor"></select>
+          <select data-sup-owner aria-label="Destinatário"></select>
+          <button type="button" class="nt-btn primary sm" data-sup-confirm>Confirmar</button>
+        </div>
+        <p role="status"></p>
+      </article>`).join('') || '<p>Nenhuma transferência parada agora</p>'}
+  </section>`
+}
+
+function bindSupervision(root, dash, users, act) {
+  const { team, pendingTransfers } = dash.supervision
+  const directory = new Map(users.map(u => [u.id, u]))
+  root.querySelectorAll('.nt-sup-transfer').forEach((row, i) => {
+    const t = pendingTransfers[i]
+    const edit = row.querySelector('.nt-sup-edit')
+    const toggle = row.querySelector('[data-sup-toggle]')
+    const sector = row.querySelector('[data-sup-sector]')
+    const owner = row.querySelector('[data-sup-owner]')
+    const status = row.querySelector('[role="status"]')
+    const updateOwners = () => {
+      owner.replaceChildren(new Option('Fila do setor', ''))
+      for (const u of team) {
+        const user = directory.get(u.id)
+        if (user.role === 'admin' || sectorIds(user).includes(sector.value)) {
+          owner.add(new Option(`${u.name} · ${u.availabilityLabel} · ${u.openChats} abertos`, u.id))
+        }
+      }
+    }
+    sector.addEventListener('change', updateOwners)
+    toggle.addEventListener('click', () => {
+      if (!sector.options.length) {
+        for (const s of dash.sectors) sector.add(new Option(s.label, s.id))
+        sector.value = t.sector
+        updateOwners()
+      }
+      edit.hidden = !edit.hidden
+      toggle.setAttribute('aria-expanded', String(!edit.hidden))
+      if (!edit.hidden) sector.focus()
+    })
+    const reassign = async (sector, ownerId) => {
+      const controls = row.querySelectorAll('button, select')
+      controls.forEach(el => { el.disabled = true })
+      status.textContent = 'Atualizando…'
+      try {
+        await act({ action: 'reassign', chatId: t.id, sector, ownerId })
+        status.textContent = ownerId ? 'Aguardando aceite.' : 'Conversa liberada na fila.'
+        edit.hidden = true
+        toggle.setAttribute('aria-expanded', 'false')
+      } catch (error) {
+        status.textContent = error?.message || 'Não foi possível atualizar a transferência.'
+      } finally {
+        controls.forEach(el => { el.disabled = false })
+      }
+    }
+    row.querySelector('[data-sup-release]').addEventListener('click', () => reassign(t.sector, null))
+    row.querySelector('[data-sup-confirm]').addEventListener('click', () => reassign(sector.value, owner.value || null))
+  })
+}
+
+function renderDashboard(root, state, { act, openChat, openDesk, openNew, openArchive, navigate }) {
   const dash = buildDashboard(state)
   root.classList.remove('nt-ranking-view')
   root.classList.add('nt-dashboard-view')
@@ -638,8 +781,10 @@ function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive
           <div class="nt-att-main">
             <div class="nt-att-top">
               <strong class="nt-att-name" title="${esc(item.name)}">${esc(item.name)}</strong>
-              <span class="nt-badge kind-${item.reasonKind}${item.overdue ? ' is-overdue' : ''}">${esc(item.reason)}</span>
+              ${priorityPill(item.priority)}
+              ${item.reason ? `<span class="nt-badge kind-${item.reasonKind}${item.overdue ? ' is-overdue' : ''}">${esc(item.reason)}</span>` : ''}
               <span class="nt-sector-tag">${esc(item.sectorLabel)}</span>
+              ${item.service ? `<span class="nt-service-tag">${esc(item.service)}</span>` : ''}
             </div>
             <p class="nt-att-preview">${esc(item.preview)}</p>
           </div>
@@ -736,7 +881,7 @@ function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive
     </header>
 
     <section class="nt-pulse-strip" aria-label="Pulso operacional do dia">
-      <button type="button" class="nt-pulse-item${m.hasOverdueWait ? ' is-warn' : ''}" data-dash-desk="open">
+      <button type="button" class="nt-pulse-item${m.hasOverdueWait ? ' is-warn' : ''}" data-dash-desk="unanswered">
         <span class="nt-pulse-label">Aguardando resposta</span>
         <strong class="nt-pulse-val nt-num">${m.awaitingReply}</strong>
         <span class="nt-pulse-sub">${esc(awaitingSub)}</span>
@@ -759,6 +904,7 @@ function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive
     </section>
 
     <div class="nt-dash-body">
+      <div class="nt-dash-side">
       <section class="nt-panel nt-attention-panel" aria-label="Precisa de atenção agora">
         <div class="nt-panel-head">
           <div class="nt-panel-title-wrap">
@@ -769,6 +915,8 @@ function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive
         </div>
         ${attentionHtml}
       </section>
+      ${dash.isAdmin ? supervisionHtml(dash.supervision) : ''}
+      </div>
 
       <div class="nt-dash-side">
         ${top3CardHtml}
@@ -784,9 +932,14 @@ function renderDashboard(root, state, { openChat, openDesk, openNew, openArchive
     </div>
   </div>`
 
+  if (dash.isAdmin) bindSupervision(root, dash, state.users || [], act)
   const goDesk = filterKey => {
-    if (typeof openDesk === 'function') openDesk(filterKey)
-    else navigate?.('desk')
+    if (typeof openDesk !== 'function') return navigate?.('desk')
+    if (filterKey !== 'unanswered') return openDesk(filterKey)
+    try {
+      if (openDesk(filterKey) !== false) return
+    } catch {}
+    openDesk('open')
   }
 
   root.querySelector('[data-dash-action="new"]')?.addEventListener('click', () => openNew?.())

@@ -162,6 +162,41 @@ async function preview(sock, phone, signal, fetchPhoto) {
   return { data, mime }
 }
 
+const validQuoteId = id => typeof id === 'string' && id.length <= 512 && !!id.trim()
+const quoteText = text => String(text || '').slice(0, 500)
+
+function incomingQuote(content, user) {
+  const context = content.extendedTextMessage?.contextInfo || content.imageMessage?.contextInfo ||
+    content.audioMessage?.contextInfo || content.videoMessage?.contextInfo || content.documentMessage?.contextInfo
+  if (!validQuoteId(context?.stanzaId)) return
+  const { participant, quotedMessage } = context
+  const body = quotedMessage?.ephemeralMessage?.message || quotedMessage || {}
+  const message = body.documentWithCaptionMessage?.message || body
+  let text = message.conversation || message.extendedTextMessage?.text
+  if (!text) {
+    const labels = { image:'Imagem', audio:'Áudio', video:'Vídeo', document:'Documento', sticker:'Figurinha' }
+    for (const kind of Object.keys(labels)) {
+      const item = message[kind + 'Message']
+      if (item) {
+        text = item.caption || item.fileName || '[' + labels[kind] + ']'
+        break
+      }
+    }
+  }
+  const identity = jid => jid?.replace(/:\d+@/, '@')
+  const fromMe = typeof participant === 'string' && !!participant &&
+    [user?.id, user?.lid].some(jid => identity(jid) === identity(participant))
+  return { external: context.stanzaId, text: quoteText(text), fromMe }
+}
+
+function sendWithQuote(sock, jid, payload, quoted) {
+  if (!validQuoteId(quoted?.external)) return sock.sendMessage(jid, payload)
+  return sock.sendMessage(jid, payload, { quoted: {
+    key: { remoteJid: jid, id: quoted.external.trim(), fromMe: !!quoted.fromMe },
+    message: { conversation: quoteText(quoted.text) }
+  } })
+}
+
 function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPhoto = globalThis.fetch }, load = () => import('@whiskeysockets/baileys')) {
   if (!path.isAbsolute(dir) || path.resolve(dir) === path.parse(dir).root) throw new Error('Diretório de sessão inválido')
   let mediaKey, socket, controller, retry, attempt = 0, wanted = false, generation = 0
@@ -360,8 +395,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (!active() || (!media && !text.trim())) return
             const at = timestamp(msg.messageTimestamp) || Date.now()
             remember({ phone, external:key.id, direction:'in', at })
+            const quoted = incomingQuote(content, sock.user)
             await onMessage({ id: key.id, phone, name: msg.pushName || '', text,
-              at, media })
+              at, media, ...(quoted && { quoted }) })
             seen.add(unique)
             if (seen.size > 10000) seen.delete(seen.values().next().value)
             if (active()) subscribe(sock, phone + '@s.whatsapp.net')
@@ -465,13 +501,13 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     },
     disconnect: () => stop(true),
     close: () => stop(false),
-    async send(phone, text) {
+    async send(phone, text, opts) {
       if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
       if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !text?.trim()) throw new Error('Destino ou texto inválido')
       const jid = phone + '@s.whatsapp.net'
       try {
         const old = socket
-        const result = await limited(old.sendMessage(jid, { text, linkPreview: null }), 30000)
+        const result = await limited(sendWithQuote(old, jid, { text, linkPreview: null }, opts?.quoted), 30000)
         if (!result?.key?.id) throw new Error()
         if (old === socket) {
           remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
@@ -480,7 +516,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         return result.key.id
       } catch { throw new Error('Envio incerto. Confira no celular antes de repetir.') }
     },
-    async sendMedia(phone, { data, mime, name, caption = '', ptt = false } = {}) {
+    async sendMedia(phone, { data, mime, name, caption = '', ptt = false, quoted = null } = {}) {
       if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
       if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !Buffer.isBuffer(data) || !data.length || data.length > 10485760)
         throw new Error('Anexo inválido ou acima de 10 MiB')
@@ -502,7 +538,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       }
       try {
         const old = socket
-        const result = await limited(old.sendMessage(jid, payload), 45000)
+        const result = await limited(sendWithQuote(old, jid, payload, quoted), 45000)
         if (!result?.key?.id) throw new Error()
         if (old === socket) {
           remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })

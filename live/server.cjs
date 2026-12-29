@@ -5,7 +5,7 @@ const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { randomUUID: uuid, scrypt, scryptSync, timingSafeEqual } = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
-const sectors = ['triagem','notas','protesto']
+
 const options = { N:32768, r:8, p:3, maxmem:64*1024**2 }
 function check(ok, status=400, message='Dados inválidos') {
   if (!ok) throw Object.assign(new Error(message), {codeHTTP:status})
@@ -38,6 +38,9 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const run=(sql,...args)=>db.prepare(sql).run(...args)
   db.exec(`
     PRAGMA busy_timeout=5000;
+    CREATE TABLE IF NOT EXISTS sectors(id TEXT PRIMARY KEY,label TEXT NOT NULL,ord INTEGER NOT NULL);
+    INSERT INTO sectors SELECT * FROM (VALUES ('triagem','Triagem',0),('notas','Notas',1),('protesto','Protesto',2))
+      WHERE NOT EXISTS(SELECT 1 FROM sectors);
     PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,login TEXT UNIQUE,role TEXT,active INTEGER,salt TEXT,hash BLOB);
     CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,phone TEXT UNIQUE,name TEXT,sector TEXT,ownerId TEXT,status TEXT,createdAt INTEGER,updatedAt INTEGER,tags TEXT,cpf TEXT,protocol TEXT,awayAt INTEGER);
@@ -66,9 +69,10 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
          WHEN userId IS NULL THEN 'Atendimento automático' ELSE 'Equipe' END)
     WHERE authorName IS NULL`)
   for(const [table,fields] of Object.entries({
-    users:["jobTitle TEXT DEFAULT ''"],
-    messages:["authorJobTitle TEXT DEFAULT ''",'editedAt INTEGER','deletedAt INTEGER'],
-    chats:['pendingOwnerId TEXT','transferPending INTEGER DEFAULT 0']
+    users:["sectors TEXT DEFAULT '[]'","availability TEXT DEFAULT 'available'","jobTitle TEXT DEFAULT ''"],
+    messages:["replyTo TEXT","authorJobTitle TEXT DEFAULT ''",'editedAt INTEGER','deletedAt INTEGER'],
+    chats:["priority TEXT DEFAULT 'normal'","transferNote TEXT DEFAULT ''",'transferBy TEXT','transferAt INTEGER',
+      'transferFromSector TEXT','transferFromOwnerId TEXT','pendingOwnerId TEXT','transferPending INTEGER DEFAULT 0']
   })){
     const cols=all('PRAGMA table_info('+table+')')
     for(const field of fields)if(!cols.some(col=>col.name===field.split(' ')[0]))
@@ -79,11 +83,19 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const {createFlow,defaults,validate}=require('./flow.cjs')
   const flow=createFlow({db,get,all,run})
   const archive=require('./archive.cjs').createArchive(db)
-  const sync=()=>flow.sync(streams,sessions)
+  const sectorList=()=>all('SELECT id,label FROM sectors ORDER BY ord')
+  const sectorIds=()=>sectorList().map(s=>s.id)
+  function userSectors(u){
+    const ids=sectorIds()
+    if(u.role==='admin')return ids
+    const list=(Array.isArray(u.sectors)?u.sectors:JSON.parse(u.sectors||'[]')).filter(id=>ids.includes(id))
+    return list.length?list:[ids.includes(u.role)?u.role:'triagem']
+  }
+  const sync=()=>flow.sync(streams,sessions,id=>get("SELECT 1 FROM users WHERE id=? AND active=1 AND coalesce(availability,'available')='available'",id))
   const settings=()=>({...defaults,...(JSON.parse(get('SELECT value FROM config WHERE id=1')?.value||'null') ||
     {awayEnabled:false,awayText:'',start:'08:00',end:'17:00'})})
-  const users=()=>all('SELECT u.id,u.name,u.jobTitle,u.login,u.role,u.active,p.updatedAt avatarAt FROM users u LEFT JOIN user_photos p ON p.userId=u.id')
-    .map(({avatarAt,...u})=>({...u,active:!!u.active,avatarUrl:avatarAt?'/api/user-photo/'+u.id+'?v='+avatarAt:null}))
+  const users=()=>all('SELECT u.id,u.name,u.jobTitle,u.login,u.role,u.sectors,u.availability,u.active,p.updatedAt avatarAt FROM users u LEFT JOIN user_photos p ON p.userId=u.id')
+    .map(({avatarAt,...u})=>({...u,sectors:userSectors(u),availability:u.availability||"available",active:!!u.active,avatarUrl:avatarAt?'/api/user-photo/'+u.id+'?v='+avatarAt:null}))
   const session=id=>{
     const s=sessions.get(id)
     if(s?.until>Date.now()) return users().find(u=>u.active && u.id===s.id)
@@ -91,35 +103,60 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   }
   function broadcast(data='data: 1\n\n'){
     sync()
+    const active=new Set(users().filter(u=>u.active).map(u=>u.id))
     for(const [res,id] of streams) {
-      if(!session(id)) res.end('data: 1\n\n')
-      else if(!res.write(data)) res.destroy()
+      if(res.writableEnded||res.destroyed){streams.delete(res);continue}
+      const s=sessions.get(id)
+      if(!(s?.until>Date.now()&&active.has(s.id))){
+        streams.delete(res)
+        res.end('data: 1\n\n')
+      }
+      else if(!res.write(data)){streams.delete(res);res.destroy()}
     }
   }
   const timer=setInterval(()=>{
+    expireTransfers()
     for(const [k,v] of attempts) if(v.until<Date.now()) attempts.delete(k)
     for(const [k,v] of sessions) if(v.until<Date.now()) sessions.delete(k)
     broadcast(': ping\n\n')
   },25000).unref()
   function transaction(fn){
+    if(db.isTransaction)return fn()
     db.exec('BEGIN IMMEDIATE')
     try { fn(); db.exec('COMMIT') }
     catch(e){db.exec('ROLLBACK'); throw e}
     broadcast()
   }
   const audit=(uid,action,cid=null)=>run('INSERT INTO audit VALUES(?,?,?,?)',Date.now(),uid,action,cid)
-  const visible=(u,c)=>u.role==='admin'||u.role===c.sector
+  const visible=(u,c)=>u.role==='admin'||userSectors(u).includes(c.sector)
   const chat=id=>get('SELECT * FROM chats WHERE id=?',str(id))
   const touch=id=>run('UPDATE chats SET updatedAt=? WHERE id=?',Date.now(),id)
+  function internal(cid,text,u){
+    run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,authorName) VALUES(?,?,?,'note',?,?,'internal',?)",
+      uuid(),cid,Date.now(),text,u?.id||null,u?.name||'Sistema')
+  }
+  function expireTransfers(){
+    const minutes=settings().transferTimeoutMin
+    if(!minutes)return
+    const expired=all("SELECT id FROM chats WHERE status='open' AND transferPending=1 AND pendingOwnerId IS NOT NULL AND transferAt<=?",Date.now()-minutes*60000)
+    if(expired.length)transaction(()=>{
+      for(const {id} of expired){
+        run('UPDATE chats SET pendingOwnerId=NULL,updatedAt=? WHERE id=?',Date.now(),id)
+        internal(id,'Tempo limite de aceite expirado — conversa liberada para a fila do setor.')
+        audit(null,'transferTimeout',id)
+      }
+    })
+  }
   function open(phone,name,sector,owner){
     const now=Date.now(), id=uuid()
-    run("INSERT INTO chats VALUES(?,?,?,?,?,'open',?,?,'[]','','',0,NULL,NULL,0)",id,phone,name||phone,sector,owner,now,now)
+    run("INSERT INTO chats(id,phone,name,sector,ownerId,status,createdAt,updatedAt,tags,cpf,protocol,awayAt) VALUES(?,?,?,?,?,'open',?,?,'[]','','',0)",id,phone,name||phone,sector,owner,now,now)
     const c=chat(id)
     flow.begin(c)
     return c
   }
   function state(me,q=''){
-    if(!me) return {me:null,users:[],chats:[],shortcuts:[],settings:{},wa:{status:'offline',typing:[]},audit:[]}
+    expireTransfers()
+    if(!me) return {me:null,sectors:[],users:[],chats:[],shortcuts:[],settings:{},wa:{status:'offline',typing:[]},audit:[]}
     const admin=me.role==='admin'
     const normalize=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
     q=normalize(q.trim())
@@ -128,17 +165,31 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       c.transferPending=!!c.transferPending
       flow.describe(c)
       c.tags=JSON.parse(c.tags)
-      c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,status,media,external,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
+      c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,status,media,external,replyTo,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
         .map(m=>{
           const media=JSON.parse(m.media)
-          return {...m,media,canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
+          return {...m,media,replyTo:JSON.parse(m.replyTo||"null"),canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
         })
+      c.waitingSince=null
+      for(const m of c.messages){
+        if(m.direction==='in')c.waitingSince??=m.at
+        else if(m.direction==='out'&&m.status!=='failed')c.waitingSince=null
+      }
+      c.awaitingReply=c.status==='open'&&c.waitingSince!==null
+      if(!c.messages.length&&c.status==='open'&&!c.ownerId)c.waitingSince=c.createdAt
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
       return c
     }).filter(c=>!q||[c.name,c.service,c.legacyProtocol,...c.protocols.map(p=>p.protocol),c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
       .some(v=>normalize(v).includes(q)) || (/^[+()\d. /-]+$/.test(q)&&/\d/.test(q)&&[c.phone,c.cpf].some(v=>v.replace(/\D/g,'').includes(q.replace(/\D/g,'')))))
     sync()
-    return {me,ranking:flow.ranking(),users:users().map(u=>admin||u.id===me.id?u:{...u,login:''}),chats,
+    const online=new Set()
+    for(const sid of streams.values()){
+      const s=sessions.get(sid)
+      if(s?.until>Date.now())online.add(s.id)
+    }
+    const staff=users().map(u=>({...u,login:admin||u.id===me.id?u.login:'',online:u.active&&online.has(u.id),
+      ...get("SELECT count(*) FILTER(WHERE ownerId=?) openChats,count(*) FILTER(WHERE transferPending=1 AND pendingOwnerId=?) pendingTransfers FROM chats WHERE status='open'",u.id,u.id)}))
+    return {me:staff.find(u=>u.id===me.id),sectors:sectorList(),ranking:flow.ranking(),users:staff,chats,
       shortcuts:all('SELECT * FROM shortcuts').filter(c=>visible(me,c)),settings:settings(),
       wa:{...wa,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
       audit:admin?all('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500'):[]}
@@ -160,7 +211,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(stopped)return
       if(run("UPDATE messages SET status=? WHERE direction='out' AND external=?",status,id).changes) broadcast()
     }})
-  const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,visible,audit,broadcast})
+  const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,visible,userSectors,audit,broadcast})
   const modifying=new Set()
   const deletableMsg=(u,m,c)=>m.direction==='out'&&!!m.external&&
     !m.deletedAt&&!['pending','failed'].includes(m.status)&&
@@ -214,20 +265,13 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(c.status==='closed'){
         transaction(()=>{
           flow.begin(c)
-          run("UPDATE chats SET status='open',closedAt=NULL,ownerId=?,pendingOwnerId=NULL,transferPending=0,updatedAt=? WHERE id=?",u.id,Date.now(),c.id)
+          resetTransfer(c.id)
+          run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL,updatedAt=? WHERE id=?",Date.now(),c.id)
           audit(u.id,'reopen',c.id)
         })
         return chat(c.id)
       }
-      if(c.transferPending&&c.pendingOwnerId&&c.pendingOwnerId!==u.id)
-        permit(false)
-      if(!c.ownerId){
-        transaction(()=>{
-          conflict(run("UPDATE chats SET pendingOwnerId=NULL,transferPending=0,ownerId=?,updatedAt=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,Date.now(),c.id).changes)
-          audit(u.id,'claim',c.id)
-        })
-        return chat(c.id)
-      }
+      conflict(c.ownerId&&!c.transferPending,'Assuma ou aceite a conversa antes de enviar')
       permit(u.role==='admin'||c.ownerId===u.id)
       return c
     }
@@ -239,7 +283,18 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     })
     return chat(c.id)
   }
-  async function deliverMedia(c,{data,mime,name,caption='',ptt=false},uid){
+  function quote(ref){
+    return {id:ref.id,external:ref.external||null,authorName:ref.authorName||'',direction:ref.direction,
+      text:(ref.text||JSON.parse(ref.media||'null')?.name||'').slice(0,240)}
+  }
+  function replyMeta(cid,id){
+    if(id===undefined)return null
+    const ref=get("SELECT * FROM messages WHERE chatId=? AND id=? AND direction<>'note' AND deletedAt IS NULL",cid,str(id))
+    check(ref)
+    return quote(ref)
+  }
+  const quoted=m=>({quoted:{external:m.external,fromMe:m.direction==='out',text:m.text}})
+  async function deliverMedia(c,{data,mime,name,caption='',ptt=false,replyToMeta=null},uid){
     check(typeof channel.sendMedia==='function',501,'Envio de mídia indisponível no canal')
     check(Buffer.isBuffer(data)&&data.length>0&&data.length<=10485760,400,'Arquivo inválido ou acima de 10 MiB')
     const id=uuid(), mediaId=uuid()
@@ -254,8 +309,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     const mediaMeta={id:mediaId,name:cleanName,mime:baseMime||'application/octet-stream',size:data.length}
     transaction(()=>{
       run('INSERT INTO media VALUES(?,?,?)',mediaId,c.id,data)
-      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle) VALUES(?,?,?,'out',?,?,'pending',?,NULL,?,?)",
-        id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,replyTo) VALUES(?,?,?,'out',?,?,'pending',?,NULL,?,?,?)",
+        id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,'sendMedia',c.id)
     })
     let external
@@ -263,7 +318,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(isAudio){
         try{await channel.send(c.phone,cleanCaption?sig+'\n'+cleanCaption:sig+'\nÁudio')}catch{}
       }
-      external=await channel.sendMedia(c.phone,{data,mime:rawMime,name:cleanName,caption:isAudio?'':wireCaption,ptt:!!ptt})
+      external=await channel.sendMedia(c.phone,{data,mime:rawMime,name:cleanName,caption:isAudio?'':wireCaption,ptt:!!ptt,...(replyToMeta?.external?quoted(replyToMeta):{})})
     }catch{}
     if(stopped)return
     transaction(()=>{
@@ -272,16 +327,16 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     })
     check(external,502,'Falha no envio do anexo')
   }
-  async function deliver(c,text,uid,action){
+  async function deliver(c,text,uid,action,replyToMeta=null){
     const id=uuid()
     const {name:author,jobTitle}=uid?get('SELECT name,jobTitle FROM users WHERE id=?',uid):{name:'Atendimento automático',jobTitle:''}
     const message=signed(author,jobTitle,text)
     transaction(()=>{
-      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle) VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,replyTo) VALUES(?,?,?,'out',?,?,'pending',NULL,NULL,?,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,action,c.id)
     })
     let external
-    try { external=await channel.send(c.phone,message.wire) } catch {}
+    try { external=replyToMeta?.external?await channel.send(c.phone,message.wire,quoted(replyToMeta)):await channel.send(c.phone,message.wire) } catch {}
     if(stopped)return
     transaction(()=>{
       run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
@@ -313,6 +368,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       if(!c)c=open(phone,String(m.name||'').slice(0,120),'triagem',null)
       if(c.status==='closed'){
         flow.begin(c)
+        resetTransfer(c.id)
         run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL WHERE id=?",c.id)
       }
       let media=null,text=String(m.text||'').slice(0,65536)
@@ -322,7 +378,11 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         run('INSERT INTO media VALUES(?,?,?)',media.id,c.id,a.data)
       } else if(a) text+=' [Anexo recusado]'
       const now=Date.now(),at=Number.isSafeInteger(m.at)?m.at:now
-      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'in',?,NULL,'received',?,?,?)",uuid(),c.id,at,text,JSON.stringify(media),external,c.name)
+      const q=m.quoted
+      const ref=q?.external&&get('SELECT * FROM messages WHERE chatId=? AND external=? ORDER BY direction=? DESC LIMIT 1',c.id,String(q.external),q.fromMe?'out':'in')
+      const meta=ref?quote(ref):q?{id:null,external:q.external||null,authorName:q.fromMe?'Equipe':c.name,
+        text:String(q.text||'').slice(0,240),direction:q.fromMe?'out':'in'}:null
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,replyTo) VALUES(?,?,?,'in',?,NULL,'received',?,?,?,?)",uuid(),c.id,at,text,JSON.stringify(media),external,c.name,meta?JSON.stringify(meta):null)
       touch(c.id)
       const s=settings()
       if(Math.abs(now-at)>300000||wa.status!=='online')return
@@ -343,6 +403,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     try{return await derive(value,salt,64,options)}finally{hashing--}
   }
   async function action(b,sid,res){
+    expireTransfers()
     const a=str(b.action),secure=origin?'; Secure':''
     const cookie=(id,age)=>res.setHeader('Set-Cookie',cookieName()+'='+id+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure)
     if(a==='login'){
@@ -391,7 +452,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     if(a==='send'){
       const c=owned(u,b.chatId)
       check(wa.status==='online',503,'WhatsApp desconectado')
-      const task=deliver(c,str(b.text,8192),u.id,a)
+      const task=deliver(c,str(b.text,8192),u.id,a,replyMeta(c.id,b.replyToId))
       pending.add(task)
       try{await task}finally{pending.delete(task)}
       return sid
@@ -446,21 +507,63 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     transaction(()=>{
       const admin=u.role==='admin'
       let cid=null
-      if(a==='user'){
+      const sectors=sectorIds()
+      if(a==='availability'){
+        check(['available','pause','lunch'].includes(b.status))
+        sync()
+        run('UPDATE users SET availability=? WHERE id=?',b.status,u.id)
+      } else if(a==='sector'){
+        permit(admin)
+        const label=str(b.label,60)
+        check(!/[\r\n]/.test(b.label))
+        if(sectors.includes(b.id))run('UPDATE sectors SET label=? WHERE id=?',label,b.id)
+        else{
+          check(sectors.length<20)
+          const slug=label.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')
+          const base=typeof b.id==='string'&&/^[a-z0-9-]{2,32}$/.test(b.id)?b.id:slug.length>=2?slug.slice(0,32):'setor'
+          let id=base
+          for(let i=2;id==='admin'||sectors.includes(id);i++)id=base.slice(0,31-String(i).length)+'-'+i
+          run('INSERT INTO sectors SELECT ?,?,max(ord)+1 FROM sectors',id,label)
+        }
+      } else if(a==='deleteSector'){
+        permit(admin)
+        const id=str(b.id)
+        check(id!=='triagem',400,'O setor Triagem é obrigatório')
+        check(sectors.includes(id))
+        conflict(!get("SELECT 1 FROM chats WHERE status='open' AND sector=?",id),'Setor com atendimento aberto')
+        for(const t of users()){
+          if(t.role==='admin')continue
+          const list=t.sectors.filter(x=>x!==id)
+          conflict(!t.active||list.length,'Usuário ativo ficaria sem setor')
+          run('UPDATE users SET sectors=?,role=? WHERE id=?',JSON.stringify(list),t.role===id?list[0]||'triagem':t.role,t.id)
+        }
+        run("UPDATE chats SET sector='triagem' WHERE status='closed' AND sector=?",id)
+        const remap=items=>items.map(item=>item.sector===id?{...item,sector:'triagem'}:item)
+        const config=settings()
+        run('INSERT OR REPLACE INTO config VALUES(1,?)',JSON.stringify({...config,services:remap(config.services)}))
+        for(const cycle of all('SELECT id,menu FROM cycles WHERE menu IS NOT NULL'))
+          run('UPDATE cycles SET menu=? WHERE id=?',JSON.stringify(remap(JSON.parse(cycle.menu))),cycle.id)
+        run('DELETE FROM shortcuts WHERE sector=?',id)
+        run('DELETE FROM sectors WHERE id=?',id)
+      } else if(a==='user'){
         const id=b.id?str(b.id):uuid(),name=str(b.name),login=str(b.login,64).toLowerCase()
         const old=get('SELECT * FROM users WHERE id=?',id)
         check((!b.id||old)&&['admin',...sectors].includes(b.role)&&typeof b.active==='boolean')
+        const requested=b.role==='admin'?[]:b.sectors===undefined?[b.role]:b.sectors
+        if(b.role!=='admin')check(Array.isArray(requested)&&requested.length>0&&requested.length<=20&&requested.every(x=>sectors.includes(x)))
+        const list=[...new Set(requested)]
+        const role=b.role==='admin'||list.includes(b.role)?b.role:list[0]
         const jobTitle=str(b.jobTitle??old?.jobTitle??'',120,true)
         check(!/[\r\n*]/.test(name+jobTitle))
         conflict(!get('SELECT 1 FROM users WHERE login=? AND id<>?',login,id),'Login em uso')
         conflict(id!==u.id||(b.active&&b.role==='admin'),'Preserve seu acesso administrativo')
         run(`INSERT INTO users(id,name,login,role,active,salt,hash,jobTitle) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
           name=excluded.name,jobTitle=excluded.jobTitle,login=excluded.login,role=excluded.role,active=excluded.active,salt=excluded.salt,hash=excluded.hash`,
-          id,name,login,b.role,+b.active,salt||old.salt,digest||old.hash,jobTitle)
-        if(!b.active||old?.role!==b.role){
-          run('UPDATE chats SET pendingOwnerId=NULL WHERE pendingOwnerId=?',id)
-          run("UPDATE chats SET ownerId=NULL,updatedAt=? WHERE ownerId=? AND status='open'",Date.now(),id)
-        }
+          id,name,login,role,+b.active,salt||old.salt,digest||old.hash,jobTitle)
+        run('UPDATE users SET sectors=? WHERE id=?',JSON.stringify(list),id)
+        for(const c of all("SELECT id,sector FROM chats WHERE status='open' AND (ownerId=? OR pendingOwnerId=?)",id,id))
+          if(!b.active||!visible({role,sectors:list},c))
+            run('UPDATE chats SET ownerId=NULL,pendingOwnerId=NULL,updatedAt=? WHERE id=?',Date.now(),c.id)
         for(const [key,s] of sessions)if(s.id===id&&key!==sid)sessions.delete(key)
       } else if(a==='settings'){
         permit(admin)
@@ -499,21 +602,60 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         } else if(a==='reopen'){
           conflict(c.status==='closed')
           flow.begin(c)
+          resetTransfer(c.id)
           run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL WHERE id=?",cid)
+        } else if(a==='priority'||a==='service'){
+          conflict(c.status==='open')
+          permit(admin||!c.ownerId||c.ownerId===u.id)
+          updateDetails(cid,{[a]:b[a]},a)
+        } else if(a==='transfer'||a==='reassign'){
+          if(a==='transfer')owned(u,cid)
+          else permit(admin)
+          conflict(c.status==='open')
+          const sector=a==='reassign'&&b.sector===undefined?c.sector:b.sector
+          check(sectors.includes(sector))
+          const owner=b.ownerId?str(b.ownerId):null
+          const target=owner&&users().find(t=>t.id===owner&&t.active&&visible(t,{sector}))
+          check(!owner||target)
+          const note=str(b.note===undefined?'':b.note,1000,true)
+          const waiting=a==='transfer'||!!owner
+          run('UPDATE chats SET sector=?,ownerId=NULL,pendingOwnerId=?,transferPending=?,transferNote=?,transferBy=?,transferAt=?,transferFromSector=?,transferFromOwnerId=? WHERE id=?',
+            sector,owner,+waiting,note||(a==='reassign'?c.transferNote:''),u.id,Date.now(),waiting?c.sector:null,waiting?c.ownerId:null,cid)
+          run('UPDATE cycles SET menu=NULL WHERE chatId=? AND closedAt IS NULL',cid)
+          if(a==='transfer'){
+            updateDetails(cid,b,a)
+            if(wa.status==='online')reply=()=>automatic(c,'transferindo seu chamado para o setor responsável, aguarde um momento!','transferNotice')
+          }
+          const label=sectorList().find(s=>s.id===sector).label
+          internal(cid,[(a==='transfer'?'Transferência para ':'Redistribuição para ')+label,target?.name||'fila',a==='transfer'&&b.service,note].filter(Boolean).join(' · '),u)
+        } else if(a==='release'||a==='declineTransfer'){
+          let sector=c.sector,note,detail
+          if(a==='release'){
+            owned(u,cid)
+            note=str(b.note===undefined?'':b.note,1000,true)
+            detail='Devolvido para a fila do setor'+(note?': '+note:'')
+          }else{
+            conflict(c.status==='open'&&c.transferPending===1)
+            permit(admin||!c.pendingOwnerId||c.pendingOwnerId===u.id)
+            check(b.mode===undefined||['origin','queue'].includes(b.mode))
+            const origin=b.mode!=='queue'&&sectors.includes(c.transferFromSector)
+            const reason=str(b.reason===undefined?'':b.reason,500,true)
+            if(origin)sector=c.transferFromSector
+            detail=(origin?'Transferência devolvida por ':'Liberada na fila por ')+u.name+(reason?': '+reason:'')
+            note=origin||reason?detail:c.transferNote
+          }
+          run('UPDATE chats SET sector=?,ownerId=NULL,pendingOwnerId=NULL,transferPending=0,transferNote=?,transferBy=?,transferAt=? WHERE id=?',
+            sector,note,u.id,Date.now(),cid)
+          internal(cid,detail,u)
         } else {
           owned(u,cid)
-          if(a==='transfer'){
-            check(sectors.includes(b.sector))
-            const owner=b.ownerId?str(b.ownerId):null
-            if(owner)check(users().some(t=>t.id===owner&&t.active&&visible(t,b)))
-            run('UPDATE chats SET sector=?,ownerId=NULL,pendingOwnerId=?,transferPending=1 WHERE id=?',b.sector,owner,cid)
-            if(wa.status==='online')reply=()=>automatic(c,'transferindo seu chamado para o setor responsável, aguarde um momento!','transferNotice')
-            run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),'Transferência para '+b.sector+' · '+(users().find(t=>t.id===owner)?.name||'fila'),u.id,u.name)
-          } else if(a==='close'){
+          if(a==='close'){
+            resetTransfer(cid)
             const prompt=flow.close(c,u.id,settings().flowEnabled&&wa.status==='online')
             if(prompt)reply=()=>automatic(c,prompt,'survey')
-          } else if(a==='note')run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),str(b.text,8192),u.id,u.name)
+          } else if(a==='note')internal(cid,str(b.text,8192),u)
           else if(a==='edit'){
+            updateDetails(cid,b,a)
             check(Array.isArray(b.tags)&&b.tags.length<=50)
             run('UPDATE chats SET name=?,cpf=?,tags=? WHERE id=?',str(b.name),str(b.cpf,32,true),JSON.stringify(b.tags.map(t=>str(t,60))),cid)
           } else if(a==='record'){
@@ -534,6 +676,20 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     return sid
   }
   function strRaw(value){check(typeof value==='string'&&value.length<=256);return value}
+  function updateDetails(cid,b,action){
+    if(action==='priority'||'priority' in b){
+      check(['normal','legal','urgent'].includes(b.priority))
+      run('UPDATE chats SET priority=? WHERE id=?',b.priority,cid)
+    }
+    if(action==='service'||'service' in b){
+      const service=str(b.service,100,true)
+      if(service||action!=='transfer')
+        run('UPDATE cycles SET service=? WHERE id=(SELECT max(id) FROM cycles WHERE chatId=? AND closedAt IS NULL)',service,cid)
+    }
+  }
+  function resetTransfer(id){
+    run("UPDATE chats SET pendingOwnerId=NULL,transferPending=0,transferNote='',transferBy=NULL,transferAt=NULL,transferFromSector=NULL,transferFromOwnerId=NULL WHERE id=?",id)
+  }
   function owned(u,id){
     const c=chat(id)
     check(c,404,'Conversa não encontrada')
@@ -580,9 +736,11 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const u=session(sid)
         check(u,401,'Sessão expirada')
         check(wa.status==='online',503,'WhatsApp desconectado')
+        expireTransfers()
         const chatIdParam=searchParams.get('chatId')
         const phoneParam=searchParams.get('phone')
         check(!!chatIdParam||!!phoneParam,400,'Destino obrigatório')
+        if(req.headers['x-reply-to']!==undefined)check(chatIdParam)
         if(chatIdParam)owned(u,chatIdParam)
         const chunks=[]
         let size=0
@@ -594,7 +752,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         const name=decodeHeader(req.headers['x-file-name']).slice(0,200)||'arquivo'
         const caption=decodeHeader(req.headers['x-caption']).slice(0,4096)
         const ptt=req.headers['x-ptt']==='1'
-        const task=deliverMedia(c,{data:Buffer.concat(chunks),mime,name,caption,ptt},u.id)
+        const task=deliverMedia(c,{data:Buffer.concat(chunks),mime,name,caption,ptt,replyToMeta:replyMeta(c.id,req.headers['x-reply-to'])},u.id)
         pending.add(task)
         try{await task}finally{pending.delete(task)}
         return json(200,state(session(sid)))
@@ -643,9 +801,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         if(p==='/api/events'){
           res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
           streams.set(res,sid)
-          sync()
-          res.on('close',()=>{streams.delete(res);if(!stopped)sync()})
-          res.write('data: 1\n\n')
+          res.on('close',()=>{streams.delete(res);if(!stopped)broadcast()})
+          broadcast()
           return
         }
         const avatarMatch=p.match(/^\/api\/user-photo\/([\da-f-]+)$/)

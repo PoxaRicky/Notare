@@ -182,7 +182,7 @@ function createArchive(db) {
         row_number() OVER(PARTITION BY a.phone ORDER BY a.at DESC,a.id DESC) rn,
         max(CASE WHEN ?<>'' THEN instr(${foldSql}(a.text),?) ELSE 0 END) OVER(PARTITION BY a.phone) hits
       FROM ${source} a LEFT JOIN ${chats} c ON c.phone=a.phone LEFT JOIN wa_names n ON n.phone=a.phone
-      WHERE ? IS NULL OR c.sector=?)
+      WHERE ? IS NULL OR c.sector IN (SELECT value FROM json_each(?)))
     SELECT phone,name,chatId,at lastAt,substr(text,1,160) preview,id FROM ranked
     WHERE rn=1 AND (?='' OR hits OR instr(${foldSql}(name),?) OR instr(phone,?))
     ORDER BY lastAt DESC,phone LIMIT ? OFFSET ?`)
@@ -190,7 +190,7 @@ function createArchive(db) {
   function list(q='',offset=0,limit=50,sector=null) {
     const term = searchTerm(q), digits = q.replace(/\D/g,''), size=Math.min(50,Math.max(1,Number(limit)||50))
     const phoneTerm = digits.length >= 4 && /^[+()\d.\s-]+$/.test(q.trim()) ? digits : term
-    const rows = index.all(term,term,sector,sector,term,term,phoneTerm,size+1,offset)
+    const rows = index.all(term,term,sector===null?null:1,JSON.stringify(Array.isArray(sector)?sector:[sector]),term,term,phoneTerm,size+1,offset)
     const contacts = rows.slice(0,size).map(({id,...c})=>{
       if (available.get(id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
       return c
