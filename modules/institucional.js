@@ -1,4 +1,20 @@
 (() => {
+  const cfg = (typeof window !== 'undefined' && window.NotareConfig) || {};
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const nomeCartorio = (cfg.nomeCartorio && String(cfg.nomeCartorio).trim()) || 'Tabelionato de Notas';
+  const local = [cfg.cidade, cfg.uf].map(v => String(v || '').trim()).filter(Boolean).join(' – ');
+  const subtitulo = local ? `${nomeCartorio} · ${local}` : nomeCartorio;
+  const eyebrowCreditos = local ? `Notare · ${local}` : `Notare · ${nomeCartorio}`;
+
+  document.title = `Notare — Treinamento com dados fictícios · ${subtitulo}`;
+  const brandSub = document.querySelector('.brand-subtitle');
+  if (brandSub) brandSub.textContent = subtitulo;
+  const brandImg = document.querySelector('.brand-emblem img');
+  if (brandImg) {
+    if (cfg.logo && String(cfg.logo).trim()) brandImg.src = String(cfg.logo).trim();
+    brandImg.alt = `Marca de ${nomeCartorio}`;
+  }
+
   const pages = {
     canal: ['WhatsApp', 'message-circle', `
       <p class="eyebrow">Teste de atendimento</p>
@@ -12,14 +28,14 @@
       <a class="inst-primary" href="http://127.0.0.1:3977/" target="_blank" rel="noreferrer">Abrir caixa local</a>
       <a class="inst-secondary" href="https://github.com/PoxaRicky/Notare" target="_blank" rel="noreferrer">Guia no GitHub</a>`],
     creditos: ['Créditos','circle-user-round',`
-      <p class="eyebrow">Notare · Casa Nova, BA</p>
+      <p class="eyebrow">${esc(eyebrowCreditos)}</p>
       <h2>Créditos</h2>
       <div class="author-card">
         <img width="88" height="88" src="visual/autor.jpg" alt="Foto pública de PoxaRicky no GitHub">
         <div><span class="eyebrow">Autor</span><h3>Henrique</h3>
         <a href="https://github.com/PoxaRicky" target="_blank" rel="noopener noreferrer">@PoxaRicky</a></div>
       </div>
-      <p>Projeto desenvolvido por Henrique (@PoxaRicky) para o Tabelionato de Notas e Protesto de Casa Nova, Bahia.</p>
+      <p>Sistema aberto de atendimento e gestão via WhatsApp para tabelionatos de notas e cartórios, desenvolvido por Henrique (@PoxaRicky) · MIT.</p>
       <p><a href="LICENSE" target="_blank" rel="noreferrer">Licença MIT</a> · Foto pública do autor armazenada no pacote para consulta offline.</p>`],
     privacidade: ['Privacidade','lock-keyhole',`
       <p class="eyebrow">Aviso do ambiente de testes</p>
@@ -32,7 +48,7 @@
       <p>O vínculo por QR usa Baileys e dá ao dispositivo acesso à conta. A caixa do piloto filtra as conversas pelo telefone de teste. Até 150 mensagens ficam em memória. O servidor usa o número, identificadores, texto, horário, situação e assinatura para atender.</p>
       <p>A sessão de aparelho permanece na pasta de dados do usuário após fechar o programa. Use <b>Desvincular e limpar</b> e remova o vínculo no celular. As mensagens nos dispositivos e no serviço WhatsApp não são apagadas pelo Notare. No modo opcional Cloud API, os eventos passam também pelo encaminhador HTTPS configurado.</p></details>
       <details><summary>Serviços externos e sua privacidade</summary><p>Fontes, ícones e foto do autor estão no pacote. Ao abrir links externos, seu navegador se comunica com o site escolhido. A demonstração não envia conversas ao GitHub.</p></details>
-      <details><summary>Dúvidas e solicitações</summary><p>Procure a administração do Tabelionato de Notas e Protesto de Casa Nova, BA, para dúvidas, correções ou incidentes durante o piloto. Antes do atendimento institucional, a serventia deve validar o aviso definitivo, o canal do responsável por privacidade, os prazos de guarda e os fornecedores.</p><p>Consulte a <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm" rel="noreferrer" target="_blank">Lei Geral de Proteção de Dados Pessoais</a>.</p></details>`]
+      <details><summary>Dúvidas e solicitações</summary><p>Procure a administração da serventia (${esc(subtitulo)}) para dúvidas, correções ou incidentes durante o piloto. Antes do atendimento institucional, a serventia deve validar o aviso definitivo, o canal do responsável por privacidade, os prazos de guarda e os fornecedores.</p><p>Consulte a <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm" rel="noreferrer" target="_blank">Lei Geral de Proteção de Dados Pessoais</a>.</p></details>`]
   };
   const nav=document.querySelector('#main-nav');
   const panel=document.createElement('dialog');

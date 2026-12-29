@@ -1,7 +1,7 @@
 {
   "name": "notare-atendimento",
   "version": "0.2.0",
-  "description": "Sistema de atendimento e controle de fluxo de conversas via WhatsApp para o Tabelionato de Notas e Protesto de Casa Nova - BA.",
+  "description": "Sistema aberto de atendimento e gestão via WhatsApp para tabelionatos de notas e cartórios.",
   "private": true,
   "license": "MIT",
   "author": "Henrique (@PoxaRicky) <https://github.com/PoxaRicky>",
