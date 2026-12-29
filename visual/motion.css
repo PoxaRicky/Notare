@@ -1,0 +1,450 @@
+/* ==========================================================================
+   Notare · Micro-animações e transições táteis
+   Autor: Henrique (@PoxaRicky) · MIT
+   Progressive enhancement: o estado final visível é sempre o padrão.
+   ========================================================================== */
+
+:root {
+  --nt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --nt-ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --nt-dur-fast: 160ms;
+  --nt-dur-mid: 200ms;
+  --nt-dur-view: 210ms;
+  --nt-dur-theme: 220ms;
+  --nt-dur-bar: 300ms;
+  --nt-dur-podium: 320ms;
+  --nt-dur-count: 340ms;
+}
+
+/* ==========================================================================
+   1. Gradiente ambiental discreto no destaque principal
+   Pausado automaticamente fora da tela ([data-nt-paused="1"]), em aba oculta
+   (html.nt-motion-hidden) e com prefers-reduced-motion: reduce.
+   Nota: .brand-lockup::before é reservado ao monograma "N" em atendimento.css;
+   por isso o destaque ambiental em .brand-lockup usa ::after.
+   ========================================================================== */
+
+@keyframes nt-ambient-sheen {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.nt-dash-head,
+.nt-rank-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.nt-dash-head::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(
+    118deg,
+    rgba(18, 102, 85, 0.055) 0%,
+    rgba(18, 102, 85, 0.012) 38%,
+    rgba(212, 162, 58, 0.048) 70%,
+    rgba(18, 102, 85, 0.05) 100%
+  );
+  background-size: 220% 220%;
+  animation: nt-ambient-sheen 16s ease-in-out infinite;
+}
+
+html.night .nt-dash-head::before {
+  background: linear-gradient(
+    118deg,
+    rgba(120, 223, 194, 0.07) 0%,
+    rgba(120, 223, 194, 0.015) 40%,
+    rgba(227, 181, 84, 0.05) 72%,
+    rgba(120, 223, 194, 0.065) 100%
+  );
+  background-size: 220% 220%;
+}
+
+.nt-rank-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    128deg,
+    rgba(18, 102, 85, 0.055) 0%,
+    rgba(18, 102, 85, 0) 42%,
+    rgba(212, 162, 58, 0.05) 72%,
+    rgba(18, 102, 85, 0.04) 100%
+  );
+  background-size: 240% 240%;
+  animation: nt-ambient-sheen 18s ease-in-out infinite;
+}
+
+html.night .nt-rank-stage::before {
+  background: linear-gradient(
+    128deg,
+    rgba(120, 223, 194, 0.065) 0%,
+    rgba(120, 223, 194, 0) 44%,
+    rgba(227, 181, 84, 0.045) 74%,
+    rgba(120, 223, 194, 0.05) 100%
+  );
+  background-size: 240% 240%;
+}
+
+.nt-rank-stage > * {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-lockup {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 13px;
+}
+
+.brand-lockup::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(
+    112deg,
+    rgba(18, 102, 85, 0.075) 0%,
+    rgba(18, 102, 85, 0) 46%,
+    rgba(212, 162, 58, 0.065) 78%,
+    rgba(18, 102, 85, 0.06) 100%
+  );
+  background-size: 230% 230%;
+  animation: nt-ambient-sheen 15s ease-in-out infinite;
+}
+
+html.night .brand-lockup::after {
+  background: linear-gradient(
+    112deg,
+    rgba(120, 223, 194, 0.085) 0%,
+    rgba(120, 223, 194, 0) 46%,
+    rgba(227, 181, 84, 0.06) 78%,
+    rgba(120, 223, 194, 0.075) 100%
+  );
+  background-size: 230% 230%;
+}
+
+.nt-dash-head[data-nt-paused="1"]::before,
+.nt-rank-stage[data-nt-paused="1"]::before,
+.brand-lockup[data-nt-paused="1"]::after,
+html.nt-motion-hidden .nt-dash-head::before,
+html.nt-motion-hidden .nt-rank-stage::before,
+html.nt-motion-hidden .brand-lockup::after {
+  animation-play-state: paused !important;
+}
+
+/* ==========================================================================
+   2. Estabilidade numérica para contadores animados
+   ========================================================================== */
+
+.nt-pulse-val,
+.nav-count,
+.nt-rank-pos,
+.nt-count-pill,
+.nav-badge,
+.kpi-value,
+.waiting-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   3. Origens de transformação para barras de progresso e pódio
+   ========================================================================== */
+
+.nt-sector-fill,
+.nt-sec-fill {
+  transform-origin: left center;
+  transition: width var(--nt-dur-bar) var(--nt-ease);
+}
+
+.nt-podium-block {
+  transform-origin: center bottom;
+}
+
+/* ==========================================================================
+   4. Badges e cartões de fila (#list button / .conv-item)
+   ========================================================================== */
+
+.nav-count,
+.pend-pill,
+.nt-me-pill,
+.nav-badge,
+.waiting-count {
+  transform-origin: center center;
+}
+
+#list button,
+.conv-list .conv-item {
+  transition:
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
+    box-shadow var(--nt-dur-fast) var(--nt-ease),
+    color var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease);
+}
+
+/* ==========================================================================
+   5. Modais (dialog[open] e .modal-root) + botões e chips táteis
+   ========================================================================== */
+
+@keyframes nt-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nt-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+dialog[open] {
+  animation: nt-dialog-in var(--nt-dur-mid) var(--nt-ease-pop);
+}
+
+dialog[open]::backdrop {
+  animation: nt-backdrop-in 180ms var(--nt-ease);
+}
+
+.modal-root:not([hidden]) {
+  animation: nt-backdrop-in 180ms var(--nt-ease);
+}
+
+.modal-root:not([hidden]) .modal-card {
+  animation: nt-dialog-in var(--nt-dur-mid) var(--nt-ease-pop);
+}
+
+/* Botões táteis e chips (sem deslocar itens de lista verticalmente) */
+:is(
+  button.primary,
+  .btn,
+  .nt-btn,
+  .nt-side-link,
+  .proto-chip,
+  .topbar-pill,
+  .quick-search-btn,
+  .filter-pill,
+  .audio-speed,
+  #filters button,
+  .archive-filters button,
+  .nt-tab,
+  .nt-sort-tab,
+  .nt-pulse-item:not(.is-static),
+  #profile button,
+  #thread header button,
+  #thread footer button,
+  #queue > .row button,
+  .page-head button,
+  dialog button
+):not(:disabled) {
+  transition:
+    transform var(--nt-dur-fast) var(--nt-ease),
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
+    color var(--nt-dur-fast) var(--nt-ease),
+    box-shadow var(--nt-dur-fast) var(--nt-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(
+    button.primary,
+    .btn,
+    .nt-btn,
+    .nt-side-link,
+    .proto-chip,
+    .topbar-pill,
+    .filter-pill,
+    .audio-speed,
+    #filters button,
+    .archive-filters button,
+    .nt-tab,
+    .nt-sort-tab,
+    .nt-pulse-item:not(.is-static),
+    #profile button,
+    #thread header button,
+    #thread footer button,
+    #queue > .row button,
+    .page-head button,
+    dialog button
+  ):not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+}
+
+:is(
+  button,
+  .btn,
+  .nt-btn,
+  .nt-side-link,
+  .proto-chip,
+  .topbar-pill,
+  .quick-search-btn,
+  .filter-pill,
+  .nt-pulse-item:not(.is-static)
+):not(:disabled):active {
+  transform: scale(0.98);
+}
+
+button:disabled,
+.btn:disabled,
+.nt-btn:disabled {
+  transform: none !important;
+}
+
+/* ==========================================================================
+   7. Toast escuro (#notice) e toasts da demo (.toast-root .toast)
+   ========================================================================== */
+
+@keyframes nt-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+#notice:popover-open {
+  animation: nt-toast-in var(--nt-dur-mid) var(--nt-ease);
+}
+
+.toast-root .toast {
+  animation: nt-toast-in var(--nt-dur-mid) var(--nt-ease);
+}
+
+/* ==========================================================================
+   8. Transição suave de tema claro/escuro (220ms)
+   Ativada apenas durante a alternância de tema via html.nt-theme-transition
+   para evitar custo de repintura durante resize ou rolagem.
+   ========================================================================== */
+
+html.nt-theme-transition,
+html.nt-theme-transition :is(
+  body,
+  .app-shell,
+  .app-main,
+  .topbar,
+  .card,
+  aside.card,
+  dialog,
+  .nt-tools,
+  .nt-panel,
+  .nt-pulse-item,
+  .nt-dash-head,
+  .nt-rank-stage,
+  .nt-rank-card,
+  .nt-rank-tabs,
+  .nt-top3-row,
+  .nt-att-item,
+  .nt-podium-block,
+  .bubble,
+  #history,
+  .history-log,
+  .preview-box,
+  .cfg-card,
+  .archive-pane,
+  .archive-contact,
+  .msg-menu-list,
+  .quick-search-btn,
+  .inbox-pane,
+  .chat-header,
+  .chat-messages,
+  .composer,
+  .composer-box,
+  .msg-bubble,
+  .modal-card,
+  .profile-menu,
+  .kpi-card,
+  .table-wrap,
+  .team-sidebar,
+  .team-main,
+  .team-msg-body,
+  .subtabs,
+  input,
+  select,
+  textarea,
+  button
+) {
+  transition:
+    background-color var(--nt-dur-theme) var(--nt-ease),
+    color var(--nt-dur-theme) var(--nt-ease),
+    border-color var(--nt-dur-theme) var(--nt-ease),
+    box-shadow var(--nt-dur-theme) var(--nt-ease) !important;
+}
+
+/* ==========================================================================
+   9. Switches, abas e filtros (160ms)
+   ========================================================================== */
+
+#filters button,
+.nt-sort-tab,
+.nt-tab,
+.archive-filters button,
+nav button,
+.main-nav .nav-item,
+.subtab,
+.sheet-tab,
+.composer-tab,
+.filter-pill {
+  transition:
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
+    box-shadow var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease);
+}
+
+input[type="checkbox"] {
+  transition:
+    background-color var(--nt-dur-fast) var(--nt-ease),
+    border-color var(--nt-dur-fast) var(--nt-ease),
+    box-shadow var(--nt-dur-fast) var(--nt-ease),
+    transform var(--nt-dur-fast) var(--nt-ease);
+}
+
+input[type="checkbox"]:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+/* ==========================================================================
+   Acessibilidade: prefers-reduced-motion desliga TODAS as animações e transições
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
+    animation: none !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
