@@ -42,6 +42,18 @@ async function start(){
   server.listen(port,team?.ip||'127.0.0.1',()=>{
     console.log('Notare · '+(options.origin||process.env.NOTARE_ORIGIN||'http://127.0.0.1:'+port))
     if(team) timer=team.schedule()
+    if(pilot&&process.argv.includes('--retomar')){
+      server.resumePilot().catch(()=>console.error('Não foi possível retomar o vínculo. Confira Configurações.'))
+      let attempts=0
+      const monitor=setInterval(()=>{
+        const status=server.channelStatus()
+        if(status==='online'||++attempts>=20){
+          console.log('WhatsApp:',status)
+          clearInterval(monitor)
+        }
+      },1500)
+      monitor.unref()
+    }
   })
   let closing=false
   function stop(){

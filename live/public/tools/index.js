@@ -10,6 +10,45 @@ const option = (id, name, current) => `<option value="${esc(id)}" ${id===current
 const local = ms => ms == null ? '' : new Date(ms - 10800000).toISOString().slice(0,16)
 const format = ms => new Date(ms).toLocaleString('pt-BR',{timeZone:'America/Bahia',dateStyle:'short',timeStyle:'short'})
 const mean = samples => samples.length ? (samples.reduce((a,b)=>a+b,0)/60000/samples.length).toFixed(2).replace('.',',') : '—'
+const formatHours = ms => {
+  const mins = Math.max(0, Math.floor((Number(ms) || 0) / 60000))
+  return String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0')
+}
+const rankingNote = 'A média de avaliação reflete apenas a satisfação opcional informada pelos clientes e não representa avaliação de produtividade da equipe. Atendentes sem avaliações aparecem ao final.'
+
+function buildRanking(state) {
+  if (state?.me?.role !== 'admin' || !Array.isArray(state.ranking)) return null
+  const rated = r => r.ratingAvg !== null && r.ratingAvg !== undefined && Number.isFinite(Number(r.ratingAvg))
+  const sorted = [...state.ranking].sort((a, b) => {
+    const ar = rated(a), br = rated(b)
+    if (ar !== br) return ar ? -1 : 1
+    if (ar && br && Number(b.ratingAvg) !== Number(a.ratingAvg)) return Number(b.ratingAvg) - Number(a.ratingAvg)
+    const fin = (Number(b.finished) || 0) - (Number(a.finished) || 0)
+    if (fin) return fin
+    const cnt = (Number(b.ratingCount) || 0) - (Number(a.ratingCount) || 0)
+    if (cnt) return cnt
+    return String(a.name || a.userId || '').localeCompare(String(b.name || b.userId || ''), 'pt-BR')
+  })
+  let pos = 0
+  const rows = sorted.map(r => {
+    const has = rated(r)
+    if (has) pos++
+    return [
+      has ? String(pos) : '—',
+      r.name || r.userId || 'Usuário',
+      has ? Number(r.ratingAvg).toFixed(2).replace('.', ',') : 'Sem nota',
+      Number(r.ratingCount) || 0,
+      Number(r.finished) || 0,
+      formatHours(r.loggedMs)
+    ]
+  })
+  return {
+    title: 'Ranking de atendimento (admin)',
+    note: rankingNote,
+    heads: ['Posição', 'Atendente', 'Média', 'Avaliações', 'Finalizados', 'Horas logadas (HH:MM)'],
+    rows
+  }
+}
 
 let targetMinutes=15
 function indicators({chats,users},target=targetMinutes) {
@@ -63,8 +102,13 @@ function csv(rows) {
 
 function report(root,state,openChat) {
   const {tables,pending}=indicators(state)
+  const ranking=buildRanking(state)
   const notes='Conversas visíveis, em minutos corridos. TME e SLA consideram apenas a primeira entrada com resposta humana por conversa. O SLA mede a parcela respondida até a meta. TMA vai da primeira resposta ao encerramento registrado e exclui casos abertos ou sem datas válidas. Reaberturas contam como uma única conversa. Sem resposta indica uma entrada ainda sem retorno humano.'
   const date=format(Date.now())+' · Bahia'
+  const rankingHtml=ranking?`<article class="nt-ranking"><h3>${esc(ranking.title)}</h3>
+    <p class="nt-note">${esc(ranking.note)}</p>
+    ${ranking.rows.length?`<table><thead><tr>${ranking.heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${ranking.rows.map(row=>`<tr>${row.map((v,k)=>`<td class="${k===1?'':'nt-num'}">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<p>Nenhum resultado.</p>'}</article>`:''
   root.innerHTML=`<header><h2>Relatórios</h2><button>Baixar CSV</button><button>Imprimir / PDF</button></header>
     <p>${date}</p>
     <form class="nt-sla"><label>Meta de SLA em minutos (nesta página)
@@ -73,7 +117,7 @@ function report(root,state,openChat) {
     <p>${notes}</p>
     ${tables.map(([title,heads,rows],i)=>`<article><h3>${title}</h3>
     ${rows.length?`<table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map((row,j)=>`<tr>${row.map((v,k)=>`<td>${i===3&&!k?`<button data-chat="${j}">${esc(v)}</button>`:esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<p>Nenhum resultado.</p>'}</article>`).join('')}`
+    <tbody>${rows.map((row,j)=>`<tr>${row.map((v,k)=>`<td>${i===3&&!k?`<button data-chat="${j}">${esc(v)}</button>`:esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<p>Nenhum resultado.</p>'}</article>`).join('')}${rankingHtml}`
   const [download,print]=root.querySelectorAll('header button')
   root.querySelector('form').onsubmit=e=>{
     e.preventDefault()
@@ -82,7 +126,8 @@ function report(root,state,openChat) {
     root.querySelector('input').focus()
   }
   download.onclick=()=>{
-    const file=new Blob([csv([[date],[notes],...tables.flatMap(([name,heads,rows])=>[[],[name],heads,...rows])])],{type:'text/csv;charset=utf-8'})
+    const extra=ranking?[[],[ranking.title],[ranking.note],ranking.heads,...ranking.rows]:[]
+    const file=new Blob([csv([[date],[notes],...tables.flatMap(([name,heads,rows])=>[[],[name],heads,...rows]),...extra])],{type:'text/csv;charset=utf-8'})
     const a=document.createElement('a')
     a.href=URL.createObjectURL(file)
     a.download='atendimento-'+local(Date.now()).slice(0,10)+'.csv'

@@ -16,8 +16,8 @@
   "scripts": {
     "start": "node whatsapp/qr-server.cjs",
     "cloud": "node whatsapp/server.cjs",
-    "test": "node --test tests/store.test.cjs tests/whatsapp.cjs tests/qr.cjs tests/live-api.cjs tests/channel.cjs tests/tools.cjs",
-    "test:ui": "node tests/fluxos.cjs && node tests/mobile.cjs && node --test tests/caixa.cjs && node --test tests/painel.cjs",
+    "test": "node --test tests/store.test.cjs tests/whatsapp.cjs tests/qr.cjs tests/live-api.cjs tests/channel.cjs tests/archive.cjs tests/flow.cjs tests/tools.cjs",
+    "test:ui": "node tests/fluxos.cjs && node tests/mobile.cjs && node --test tests/caixa.cjs && node --test tests/painel.cjs tests/ux-flow.cjs",
     "live": "node live/start.cjs"
   },
   "dependencies": {

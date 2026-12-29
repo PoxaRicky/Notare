@@ -34,9 +34,12 @@ html.night .nt-tools{color-scheme:dark;--accent:#78dfc2;background:#191c20;color
  .nt-tools p{color:black}.nt-tools tr{break-inside:avoid}
 }
 .nt-tools .nt-sla{display:flex;align-items:end;flex-wrap:wrap}
+.nt-tools .nt-note{background:var(--soft,#f5f6f8);border:1px solid var(--edge);border-radius:12px;padding:10px 12px;color:var(--ink,#16191f);font-size:12.5px}
+.nt-tools .nt-num{font-family:Plex,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media print{
  .nt-tools .nt-sla{display:none}
  .nt-tools,.nt-tools article{padding:0;border:0;font-size:10pt}
+ .nt-tools .nt-note{background:white;border:1px solid #ccc;color:black;padding:6px 8px}
  .nt-tools article{break-inside:avoid}
  .nt-tools :is(th,td){padding:3px 6px;border-color:#ccc}
  .nt-tools [data-chat]{color:black;background:white;padding:0;border:0;min-height:auto}

@@ -143,6 +143,8 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
     assert.equal(state1.res.status, 200)
     assert.equal(state1.body.chats.length, 1)
     const chatId = state1.body.chats[0].id
+    const originalProtocol = state1.body.chats[0].protocol
+    assert.match(originalProtocol, /^NT-\d{8,}$/)
     const mediaId = state1.body.chats[0].messages[0].media.id
     assert.ok(mediaId)
 
@@ -200,7 +202,8 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
     assert.equal(state2.body.shortcuts.length, 1)
     assert.equal(state2.body.shortcuts[0].key, 'certidao')
     assert.equal(state2.body.chats.length, 1)
-    assert.equal(state2.body.chats[0].protocol, 'PROT-2026-01')
+    assert.equal(state2.body.chats[0].protocol, originalProtocol)
+    assert.equal(state2.body.chats[0].protocols[0].protocol, originalProtocol)
     assert.deepEqual(state2.body.chats[0].tags, ['urgente'])
     assert.equal(state2.body.chats[0].messages.length, 2)
     assert.equal(state2.body.chats[0].records.length, 1)

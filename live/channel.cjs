@@ -63,12 +63,110 @@ async function limited(operation, ms) {
   } finally { clearTimeout(timer) }
 }
 
-function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => import('@whiskeysockets/baileys')) {
+function timestamp(value) {
+  const n = Number(value)
+  const at = n < 1e11 ? n * 1000 : n
+  return Number.isSafeInteger(at) && at > 0 && at <= Date.now() + 86400000 ? at : 0
+}
+
+function historical(msg, phone) {
+  const { key, message } = msg
+  const at = timestamp(msg.messageTimestamp)
+  if (!at || !message || msg.messageStubType || typeof key.id !== 'string' || !key.id || key.id.length > 512) return
+  const body = message.ephemeralMessage?.message || message
+  const content = body.documentWithCaptionMessage?.message || body
+  if (content.protocolMessage) return
+  const kind = ['image','audio','video','document','sticker'].find(k => content[k+'Message']) || 'text'
+  let text = content.conversation || content.extendedTextMessage?.text
+  if (kind !== 'text') {
+    const item = content[kind+'Message']
+    if (item.viewOnce) return
+    const label = { image:'Imagem',audio:'Áudio',video:'Vídeo',document:'Documento',sticker:'Figurinha' }[kind]
+    const name = String(item.fileName || '').split(/[\\/]/).pop().slice(0,160)
+    text = ['[' + label + ' indisponível]', name, item.caption].filter(Boolean).join('\n')
+  }
+  if (typeof text === 'string' && text.trim()) {
+    return { phone, external:key.id, at, direction:key.fromMe ? 'out' : 'in', kind, text:text.slice(0,65536) }
+  }
+}
+
+async function preview(sock, phone, signal, fetchPhoto) {
+  const url = new URL(await sock.profilePictureUrl(phone + '@s.whatsapp.net','preview',5000))
+  signal.throwIfAborted()
+  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+      !/^(?:pps|mmg|media(?:-[a-z0-9-]+)?)\.whatsapp\.net$/.test(url.hostname)) return null
+  const res = await fetchPhoto(url, { redirect:'error', signal, credentials:'omit' })
+  const mime = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  const max = 512 * 1024
+  if (!res.ok || res.redirected || !['image/jpeg','image/png','image/webp'].includes(mime) ||
+      Number(res.headers.get('content-length')) > max) {
+    await res.body?.cancel()
+    return null
+  }
+  let size = 0
+  const chunks = []
+  for await (const chunk of res.body) {
+    signal.throwIfAborted()
+    size += chunk.length
+    if (size > max) return null
+    chunks.push(chunk)
+  }
+  const data = Buffer.concat(chunks)
+  if (size < 16 || !formats.get(mime)[1](data)) return null
+  if (mime === 'image/webp' && (data.readUInt32LE(4) !== size-8 || !/^VP8[ LX]$/.test(data.toString('ascii',12,16)))) return null
+  if (mime === 'image/png' && data.toString('ascii',12,16) !== 'IHDR') return null
+  return { data, mime }
+}
+
+function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPhoto = globalThis.fetch }, load = () => import('@whiskeysockets/baileys')) {
   if (!path.isAbsolute(dir) || path.resolve(dir) === path.parse(dir).root) throw new Error('Diretório de sessão inválido')
   let socket, controller, retry, attempt = 0, wanted = false, generation = 0
   let lifecycle = Promise.resolve(), inbox = Promise.resolve()
   let wa = { status: 'offline', qr: null, error: null }
   const typing = new Map(), seen = new Set(), receipts = new Map()
+  const history = typeof onHistory === 'function'
+  const anchors = new Map(), recent = new Map(), photos = new Map()
+  let photoCount = 0
+  function remember(row) {
+    if (!history || !row.at || anchors.get(row.phone)?.at <= row.at) return
+    anchors.set(row.phone,row)
+    if (anchors.size > 5000) anchors.delete(anchors.keys().next().value)
+  }
+  async function profilePhoto(phone) {
+    if (!socket || wa.status !== 'online' || typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone)) return null
+    const cached = photos.get(phone)
+    if (cached?.until > Date.now()) return cached.value
+    if (photoCount >= 4) return null
+    photoCount++
+    const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])
+    const entry = { until:Date.now()+10000 }
+    photos.set(phone,entry)
+    if (photos.size > 100) photos.delete(photos.keys().next().value)
+    entry.value = limited(preview(socket,phone,signal,fetchPhoto),8000).catch(() => null).then(result => {
+      photoCount--
+      entry.until = Date.now() + (result ? 120000 : 30000)
+      return signal.aborted ? null : result
+    })
+    return entry.value
+  }
+  async function requestHistory(phone, oldest) {
+    if (!history || !socket?.fetchMessageHistory || wa.status !== 'online') throw new Error('Histórico indisponível')
+    const row = oldest || anchors.get(phone)
+    if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || row?.phone !== phone ||
+        typeof row.external !== 'string' || !row.external || !['in','out'].includes(row.direction) ||
+        !Number.isSafeInteger(row.at) || row.at <= 0) throw new Error('Sem mensagem de referência válida')
+    const now = Date.now()
+    for (const [number,time] of recent) if (now-time >= 60000) recent.delete(number)
+    if (recent.size >= 10 || recent.has(phone)) throw new Error('Aguarde um minuto para solicitar histórico')
+    recent.set(phone,now)
+    const old = socket
+    try {
+      const key = { remoteJid:phone+'@s.whatsapp.net', id:row.external, fromMe:row.direction === 'out' }
+      await limited(old.fetchMessageHistory(50,key,row.at),15000)
+      if (old !== socket) throw new Error()
+      return true
+    } catch { throw new Error('Falha ao solicitar histórico ao WhatsApp') }
+  }
   const schedule = fn => {
     const task = lifecycle.then(fn)
     lifecycle = task.catch(() => publish('offline', 'Erro ao atualizar sessão'))
@@ -78,6 +176,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
     if (status !== 'online') {
       for (const timer of typing.values()) clearTimeout(timer)
       typing.clear()
+      photos.clear(); anchors.clear()
     }
     wa = { status, error, qr }
     onStatus({ ...wa, typing: [...typing.keys()] })
@@ -109,7 +208,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
       const { state, saveCreds } = await lib.useMultiFileAuthState(dir)
       if (!wanted || token !== generation) return
       const sock = lib.default({ auth: state, logger, markOnlineOnConnect: false,
-        syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+        syncFullHistory: history, shouldSyncHistoryMessage: () => history,
         shouldIgnoreJid: jid => /@(g\.us|broadcast|newsletter)$/.test(jid) })
       socket = sock
       const active = () => socket === sock && generation === token
@@ -125,6 +224,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
         if (update.connection === 'close') {
           socket = null
           controller.abort()
+          photos.clear(); anchors.clear()
           schedule(() => token === generation && reconnect(update.lastDisconnect?.error?.output?.statusCode))
         } else if (update.connection === 'open') {
           attempt = 0
@@ -136,8 +236,38 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
           })
         }
       })
+      let imports = Promise.resolve()
+      function enqueue(messages, ownOnly = false) {
+        if (!history || !active() || !Array.isArray(messages)) return
+        imports = imports.then(async () => {
+          for (let offset=0; offset<messages.length && active(); offset+=250) {
+            const batch = [], ids = new Set()
+            for (const msg of messages.slice(offset,offset+250)) {
+              const key = msg?.key
+              if (!active()) return
+              if (!key || (ownOnly && !key.fromMe)) continue
+              const phone = await identify(sock,key.remoteJid,key.remoteJidAlt).catch(() => null)
+              if (!phone || phone === pn(sock.user?.id)) continue
+              const row = historical(msg,phone)
+              if (!row) continue
+              const id = phone+':'+row.direction+':'+row.external
+              if (ids.has(id)) continue
+              ids.add(id)
+              batch.push(row)
+            }
+            if (active() && batch.length) {
+              batch.forEach(remember)
+              await onHistory(batch)
+            }
+            if (offset+250 < messages.length) await new Promise(resolve => setImmediate(resolve))
+          }
+        }).catch(() => { if (active()) warn() })
+      }
+      if (history) sock.ev.on('messaging-history.set', ({ messages }) => enqueue(messages))
       sock.ev.on('messages.upsert', ({ type, messages }) => {
+        if (type === 'append') return enqueue(messages)
         if (!active() || type !== 'notify') return
+        enqueue(messages,true)
         for (const msg of messages) {
           inbox = inbox.then(async () => {
             const { key, message } = msg
@@ -155,8 +285,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
               text = [item.caption, !media && '[Anexo indisponível, inválido ou acima de 10 MiB]'].filter(Boolean).join('\n')
             }
             if (!active() || (!media && !text.trim())) return
+            const at = timestamp(msg.messageTimestamp) || Date.now()
+            remember({ phone, external:key.id, direction:'in', at })
             await onMessage({ id: key.id, phone, name: msg.pushName || '', text,
-              at: Number(msg.messageTimestamp) * 1000 || Date.now(), media })
+              at, media })
             seen.add(unique)
             if (seen.size > 10000) seen.delete(seen.values().next().value)
             if (active()) subscribe(sock, phone + '@s.whatsapp.net')
@@ -214,6 +346,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
     })
   }
   return {
+    profilePhoto, requestHistory,
     connect() {
       if (wanted) return lifecycle
       wanted = true
@@ -230,7 +363,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt }, load = () => imp
         const old = socket
         const result = await limited(old.sendMessage(jid, { text, linkPreview: null }), 30000)
         if (!result?.key?.id) throw new Error()
-        if (old === socket) subscribe(old, jid)
+        if (old === socket) {
+          remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
+          subscribe(old, jid)
+        }
         return result.key.id
       } catch { throw new Error('Envio incerto. Confira no celular antes de repetir.') }
     }

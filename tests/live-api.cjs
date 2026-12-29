@@ -70,7 +70,7 @@ test('API local, concorrência, mídia e reinício',async t=>{
   const start=Number(h)===0?'12:00':'00:00'
   await admin.post('settings',{settings:{awayEnabled:true,start,end:start.slice(0,3)+'01',awayText:'ausente'}})
   for(const id of ['in2','in3'])await hooks.onMessage({...msg,id,media:null})
-  assert.deepEqual(sent,['sim','ausente'])
+  assert.deepEqual(sent,[(winner===a?'ana':'bia')+'\nsim','Atendimento automático\nausente'])
   const closedAt=(await admin.post('close',{chatId})).chats[0].closedAt
   assert.ok(Number.isSafeInteger(closedAt)&&closedAt>0)
   await server.shutdown()
