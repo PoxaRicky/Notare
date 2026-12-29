@@ -22,10 +22,13 @@ const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='desk',filter='open',mode='send',alerts=false,renderVersion=0
 let historyModal=null,historyToken=0,returnFocus=null
-let archiveModal=null,archiveToken=0,archiveMsgToken=0,archiveSearchTimer=null,archiveMsgTimer=null
+let archiveModal=null,archiveToken=0,archiveContactToken=0,archiveMsgToken=0,archiveSearchTimer=null,archiveMsgTimer=null
+let quickSearchOpen=false
+const drafts=new Map()
+let pendingFile=null,archivePendingFile=null,recorder=null
 const photoCache=new Map()
 const PHOTO_TTL=300000
-let photoSession=0,photoUnsupported=false,photoObserver=null
+let photoSession=0,photoObserver=null
 
 function identityOf(name,jobTitle){
   const n=String(name||'').trim()
@@ -38,7 +41,6 @@ function signatureOf(u){
 }
 function clearPhotos(){
   photoSession++
-  photoUnsupported=false
   photoObserver?.disconnect()
   photoObserver=null
   for(const entry of photoCache.values())if(entry.url)URL.revokeObjectURL(entry.url)
@@ -68,7 +70,7 @@ function applyPhotoToDom(id,url){
   }
 }
 async function loadPhoto(id){
-  if(!id||!state||photoUnsupported)return
+  if(!id||!state)return
   const cached=photoCache.get(id)
   if(cached && cached.until>Date.now()){
     if(cached.status==='ok'&&cached.url)applyPhotoToDom(id,cached.url)
@@ -80,12 +82,7 @@ async function loadPhoto(id){
     const res=await fetch('/api/photo?chatId='+encodeURIComponent(id),{cache:'no-store'})
     if(sess!==photoSession||!state)return
     if(res.status===401){lock();return}
-    if(res.status===404){
-      photoUnsupported=true
-      photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
-      return
-    }
-    if(res.status===204||!res.ok){
+    if(res.status===404||res.status===204||!res.ok){
       if(cached?.url)URL.revokeObjectURL(cached.url)
       photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
       return
@@ -106,7 +103,7 @@ async function loadPhoto(id){
   }
 }
 function observeAvatars(root=document){
-  if(!state||photoUnsupported)return
+  if(!state)return
   const nodes=[...root.querySelectorAll('.avatar[data-photo-chat]')]
   if(!nodes.length)return
   if(!('IntersectionObserver' in window)){
@@ -168,27 +165,150 @@ function fallbackCopy(text,done){
   catch{notice(text+' — copie manualmente')}
   finally{ta.remove()}
 }
+function stopRecording(discard=true){
+  if(!recorder)return
+  const active=recorder
+  recorder=null
+  clearInterval(active.timer)
+  active.discard=discard
+  try{if(active.mr.state!=='inactive')active.mr.stop()}catch{}
+  for(const track of active.stream?.getTracks?.()||[])try{track.stop()}catch{}
+  renderComposerBars()
+}
+function formatRecTime(ms){
+  const s=Math.max(0,Math.floor(ms/1000))
+  return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
+}
+function renderComposerBars(){
+  const mainAttach=$('#compose-attach')
+  if(mainAttach){
+    if(recorder&&recorder.scope==='main'){
+      mainAttach.innerHTML=`<div class="rec-bar"><span class="rec-dot"></span><span>Gravando áudio…</span><span class="rec-time" id="rec-elapsed">${formatRecTime(Date.now()-recorder.startedAt)}</span>${btn('recSend','Enviar áudio','','primary')}${btn('recCancel','Cancelar')}</div>`
+    }else if(pendingFile){
+      mainAttach.innerHTML=`<div class="attach-chip"><span>📎 ${esc(pendingFile.name)}${formatSize(pendingFile.size)}</span>${btn('clearAttach','Remover','main')}</div>`
+    }else mainAttach.innerHTML=''
+  }
+  const archAttach=$('#archive-attach')
+  if(archAttach){
+    if(recorder&&recorder.scope==='archive'){
+      archAttach.innerHTML=`<div class="rec-bar"><span class="rec-dot"></span><span>Gravando áudio…</span><span class="rec-time" id="rec-elapsed">${formatRecTime(Date.now()-recorder.startedAt)}</span>${btn('recSend','Enviar áudio','','primary')}${btn('recCancel','Cancelar')}</div>`
+    }else if(archivePendingFile){
+      archAttach.innerHTML=`<div class="attach-chip"><span>📎 ${esc(archivePendingFile.name)}${formatSize(archivePendingFile.size)}</span>${btn('clearAttach','Remover','archive')}</div>`
+    }else archAttach.innerHTML=''
+  }
+  const mainTa=$('#compose textarea')
+  if(mainTa)mainTa.required=!pendingFile
+  const archTa=$('#archive-compose textarea')
+  if(archTa)archTa.required=!archivePendingFile
+}
+async function startRecording(scope){
+  if(recorder){stopRecording(true);return}
+  if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined'){
+    notice('Gravação de áudio indisponível neste navegador. Você pode anexar um arquivo de áudio pelo botão 📎.')
+    return
+  }
+  let stream
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true})
+  }catch{
+    notice('Permissão de microfone negada ou indisponível. Você também pode enviar um arquivo de áudio pelo botão 📎.')
+    return
+  }
+  const preferred=['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm','audio/mp4']
+  const mimeType=preferred.find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch{return false}})||''
+  const chunks=[]
+  let mr
+  try{mr=mimeType?new MediaRecorder(stream,{mimeType}):new MediaRecorder(stream)}
+  catch{for(const t of stream.getTracks())t.stop();notice('Não foi possível iniciar o gravador de áudio.');return}
+  const rec={scope,stream,mr,chunks,startedAt:Date.now(),discard:false,mime:mimeType||mr.mimeType||'audio/webm'}
+  rec.timer=setInterval(()=>{
+    const el=$('#rec-elapsed')
+    if(el)el.textContent=formatRecTime(Date.now()-rec.startedAt)
+  },500)
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)}
+  mr.onstop=async()=>{
+    for(const t of stream.getTracks())try{t.stop()}catch{}
+    clearInterval(rec.timer)
+    if(rec.discard||!chunks.length)return
+    const blob=new Blob(chunks,{type:rec.mime})
+    if(blob.size>10485760){notice('Áudio acima do limite de 10 MiB.');return}
+    const ext=rec.mime.includes('ogg')?'ogg':rec.mime.includes('mp4')?'m4a':'webm'
+    const file=new File([blob],'audio-'+Date.now()+'.'+ext,{type:rec.mime})
+    try{
+      if(scope==='archive'&&archiveModal?.selected){
+        const caption=$('#archive-compose textarea')?.value?.trim()||''
+        await uploadMedia({phone:archiveModal.selected.phone,name:archiveModal.selected.name||'',file,caption,ptt:true})
+        if($('#archive-compose'))$('#archive-compose').reset()
+        await loadArchiveMessages(false,'bottom')
+      }else if(chatId){
+        const caption=$('#compose textarea')?.value?.trim()||''
+        await uploadMedia({chatId,file,caption,ptt:true})
+        if($('#compose'))$('#compose').reset()
+        drafts.delete(chatId+':send')
+        $('#history').scrollTop=$('#history').scrollHeight
+      }
+      notice('Áudio enviado')
+    }catch(e){notice(e.message||'Falha ao enviar áudio')}
+  }
+  recorder=rec
+  mr.start(250)
+  renderComposerBars()
+}
+async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false}){
+  if(busy)throw Error('Aguarde a operação em andamento')
+  if(!file||!file.size)throw Error('Selecione um arquivo válido')
+  if(file.size>10485760)throw Error('Arquivo acima do limite de 10 MiB')
+  busy=true;version++
+  try{
+    const params=new URLSearchParams()
+    if(cid)params.set('chatId',cid)
+    else{params.set('phone',phone);if(name)params.set('name',name)}
+    const headers={'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'arquivo')}
+    if(caption)headers['X-Caption']=encodeURIComponent(caption)
+    if(ptt)headers['X-Ptt']='1'
+    const res=await fetch('/api/send-media?'+params.toString(),{method:'POST',headers,body:file})
+    if(res.status===401)lock()
+    const data=await res.json()
+    if(!res.ok||data.error)throw Error(data.error||'Falha ao enviar anexo')
+    receive(data)
+    if($('#query').value)dirty=true
+    return data
+  }finally{
+    busy=false
+    if(dirty&&state){dirty=false;refresh()}
+  }
+}
 function closeHistory(){
   historyToken++
   historyModal=null
 }
 function closeArchive(){
   archiveToken++
+  archiveContactToken++
   archiveMsgToken++
   clearTimeout(archiveSearchTimer)
   clearTimeout(archiveMsgTimer)
+  archivePendingFile=null
+  if(recorder?.scope==='archive')stopRecording(true)
   archiveModal=null
 }
 function notice(text){
-  $('#notice').textContent=text
-  if(!$('#notice').matches(':popover-open')) $('#notice').showPopover()
+  const el=$('#notice')
+  if(!el)return
+  el.textContent=text
+  try{if(!el.matches(':popover-open')) el.showPopover()}catch{}
   clearTimeout(noticeTimer)
-  noticeTimer=setTimeout(()=>$('#notice').hidePopover(),4500)
+  noticeTimer=setTimeout(()=>{try{if(el.matches(':popover-open'))el.hidePopover()}catch{}},4500)
 }
 function lock(){
   events?.close()
   events=state=chatId=results=null
   dirty=false
+  pendingFile=null
+  archivePendingFile=null
+  drafts.clear()
+  stopRecording(true)
+  quickSearchOpen=false
   closeHistory()
   closeArchive()
   clearPhotos()
@@ -266,12 +386,14 @@ function receive(data,external=false){
       notice('WhatsApp desconectado')
       ping('WhatsApp desconectado')
     }
-    for(const c of data.chats){
-      if(c.status!=='open')continue
-      const prev=old.get(c.id)
-      if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
-        ping('Novo atendimento ou mensagem pendente')
-        break
+    if(external){
+      for(const c of data.chats){
+        if(c.status!=='open')continue
+        const prev=old.get(c.id)
+        if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
+          ping('Novo atendimento ou mensagem pendente')
+          break
+        }
       }
     }
     if(state.me.role!==data.me.role){
@@ -282,7 +404,7 @@ function receive(data,external=false){
       $('#page').replaceChildren()
     }
   }
-  const editing=external && state?.me.role===data.me.role && !!$('#page .nt-editor form') && state.chats.every(c=>data.chats.some(d=>d.id===c.id && c.ownerId===d.ownerId && c.status===d.status))
+  const editing=external && state?.me.role===data.me.role && (!!$('#page .nt-editor form') || (view==='relatorios' && $('#page')?.contains(document.activeElement)))
   state=data
   if(!events){
     events=new EventSource('/api/events')
@@ -294,6 +416,8 @@ function receive(data,external=false){
   $('#shell').hidden=false
   if(chatId && !chat()){
     chatId=null
+    pendingFile=null
+    if(recorder?.scope==='main')stopRecording(true)
     closeHistory()
     if(!archiveModal){
       dialog.classList.remove('wide','archive-dialog')
@@ -311,8 +435,11 @@ function receive(data,external=false){
     dialog.close()
   }
   render(editing)
-  if(historyModal && dialog.open) renderHistoryBody()
-  if(archiveModal && dialog.open) renderArchiveDetail()
+  if(historyModal && dialog.open) renderHistoryBody('keep')
+  if(archiveModal && dialog.open){
+    renderArchiveContacts()
+    renderArchiveDetail('keep')
+  }
 }
 async function refresh(){
   if(busy){dirty=true;return}
@@ -367,6 +494,10 @@ async function act(body){
 }
 function openChat(id){
   if(chatId!==id){
+    const curTa=$('#compose textarea')
+    if(chatId&&curTa)drafts.set(chatId+':'+mode,curTa.value)
+    pendingFile=null
+    if(recorder?.scope==='main')stopRecording(true)
     mode='send'
     if(historyModal && historyModal.chatId!==id)closeHistory()
   }
@@ -376,6 +507,7 @@ function openChat(id){
 function navigate(next){
   closeHistory()
   closeArchive()
+  quickSearchOpen=false
   dialog.classList.remove('wide','archive-dialog')
   dialog.close()
   $('aside').classList.remove('expanded')
@@ -391,12 +523,14 @@ function render(editing=false){
   const wa=state.wa
   $('#connection').className=wa.status
   $('#connection').textContent='● '+({online:'WhatsApp online',offline:'Desconectado',connecting:'Conectando…'}[wa.status]||'Sem conexão')
-  $('nav').innerHTML=Object.entries(tabs).map(([id,label],i)=>{
+  const navHtml=Object.entries(tabs).map(([id,label],i)=>{
     if(!admin() && ['audit','config'].includes(id))return ''
     if(id==='ranking' && !hasRankingContract(state))return ''
     return btn('view','<i aria-hidden="true">'+icons[i]+'</i>'+label,id,'',pressed(id===view))
   }).join('')
-  $('#profile').innerHTML=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('logout','Sair')}</div>`
+  if($('nav').dataset.key!==navHtml){$('nav').innerHTML=navHtml;$('nav').dataset.key=navHtml}
+  const profHtml=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('logout','Sair')}</div>`
+  if($('#profile').dataset.key!==profHtml){$('#profile').innerHTML=profHtml;$('#profile').dataset.key=profHtml}
   const qHead=$('#queue>.row')
   if(qHead){
     let eye=qHead.querySelector('[data-do="archive"]')
@@ -409,14 +543,20 @@ function render(editing=false){
       }
     }else eye?.remove()
   }
+  const isTool=view in services || view==='relatorios' || view==='ranking'
   $('#desk').hidden=view!=='desk'
   $('#page').hidden=view==='desk'
+  $('#page').classList.toggle('tools-page',isTool)
   $('#page').classList.toggle('ranking-page',view==='ranking')
   if(view==='desk'){queue();thread();return}
-  if(view in services || view==='relatorios' || view==='ranking'){
+  if(isTool){
     if(editing)return
+    const prevScroll=$('#page .nt-tools')?.scrollTop||0
     import('./tools/index.js').then(({render})=>{
-      if(n===renderVersion && state)render($('#page'),{state,act,openChat,view,chatId,navigate})
+      if(n===renderVersion && state){
+        render($('#page'),{state,act,openChat,view,chatId,navigate})
+        if(prevScroll && $('#page .nt-tools'))$('#page .nt-tools').scrollTop=prevScroll
+      }
     }).catch(()=>{if(n===renderVersion)notice('Falha ao carregar ferramenta')})
   }else management()
 }
@@ -477,7 +617,7 @@ function mediaHtml(a,kind='',text=''){
   const name=a.name||'anexo'
   let preview=''
   if(/^image\/(png|jpeg|jpg|gif|webp)$/i.test(mime))preview=`<img loading="lazy" src="${esc(src)}" alt="${esc(name)}">`
-  else if(mime.startsWith('audio/'))preview=`<audio controls preload="none" src="${esc(src)}"></audio>`
+  else if(mime.startsWith('audio/'))preview=`<div class="audio-wrap"><audio controls preload="none" src="${esc(src)}"></audio><button type="button" class="audio-speed" data-audio-speed="1" title="Alterar velocidade">1×</button></div>`
   else if(/^video\/(mp4|webm)$/.test(mime))preview=`<video controls preload="none" src="${esc(src)}"></video>`
   else if(mime==='application/pdf')preview=`<details><summary>Visualizar PDF</summary><iframe loading="lazy" title="Documento PDF" src="${esc(src)}"></iframe></details>`
   return out+preview+`<a href="${esc(src)}" download="${esc(name)}">Baixar ${esc(name)}${formatSize(a.size)}</a>`
@@ -524,10 +664,11 @@ function thread(){
     const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
     const bodyHtml=m.deletedAt
       ? '<p class="msg-deleted">Mensagem apagada</p>'
-      : `${isContact?'':`<p>${esc(m.text)}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
+      : `${isContact?'':(m.text?`<p>${esc(m.text)}</p>`:'')}${mediaHtml(m.media,m.kind,m.text)}`
     const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${menuHtml}</div>${bodyHtml}<small>${date(m.at)} ${receipts[m.status]||''}${messageMarkers(m)}</small>`
     const node=log.children[i]||log.appendChild(document.createElement('article'))
-    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')
+    const menuUp=i>=Math.max(1,c.messages.length-2)?' menu-up':''
+    const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')+menuUp
     if(node.contentKey!==html||node.className!==cls){
       node.className=cls
       node.innerHTML=html
@@ -535,6 +676,7 @@ function thread(){
     }
   })
   while(log.children.length>c.messages.length)log.lastChild.remove()
+  const sig=signatureOf(state.me)
   if(!writable){
     let msg='Assuma para responder.'
     if(c.status==='closed')msg='Atendimento encerrado.'
@@ -546,47 +688,81 @@ function thread(){
     foot.innerHTML='<small>'+msg+'</small>'
   }else if(changed||!$('#compose')||$('#compose').dataset.mode!==mode){
     const note=mode==='note'
-    const sig=signatureOf(state.me)
     const signHint=note
       ? `<small class="compose-sign">Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe</small>`
       : `<small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong></small>`
     foot.innerHTML=`<form id="compose" data-form="compose" data-mode="${mode}" class="${note?'private':''}">
-      <div id="suggest"></div><textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente ou digite / para atalhos'}"></textarea>
+      <div id="suggest"></div><div id="compose-attach"></div>
+      <input type="file" id="compose-file" hidden>
+      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, cole imagem ou digite / para atalhos'}"></textarea>
       ${signHint}
-      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('quick','/ Atalhos')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
-    $('#compose textarea').oninput=suggest
-    $('#compose textarea').onkeydown=e=>{
+      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('quick','/ Atalhos')+btn('pickFile','📎','main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart','🎙','main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
+    const ta=$('#compose textarea')
+    const savedDraft=drafts.get(c.id+':'+mode)||''
+    if(savedDraft)ta.value=savedDraft
+    ta.oninput=()=>{drafts.set(c.id+':'+mode,ta.value);suggest()}
+    ta.onpaste=e=>{
+      if(mode==='note')return
+      const file=[...(e.clipboardData?.files||[])][0]
+      if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{pendingFile=file;renderComposerBars()}}
+    }
+    ta.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
         e.preventDefault()
+        if(busy)return
         const options=$('#suggest').children
         if(options.length)options[0].click()
         else $('#compose').requestSubmit()
       }
     }
+    const fInput=$('#compose-file')
+    if(fInput)fInput.onchange=()=>{
+      const file=fInput.files?.[0]
+      fInput.value=''
+      if(!file)return
+      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
+      pendingFile=file
+      renderComposerBars()
+    }
+    renderComposerBars()
+  }else{
+    const signEl=$('#compose .compose-sign')
+    if(signEl){
+      const nextSign=mode==='note'
+        ? `Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe`
+        : `Assinatura ao cliente: <strong>${esc(sig)}</strong>`
+      if(signEl.innerHTML!==nextSign)signEl.innerHTML=nextSign
+    }
   }
   if(bottom)log.scrollTop=log.scrollHeight
 }
 function suggest(){
-  const value=$('#compose textarea').value
-  $('#suggest').innerHTML=value.startsWith('/')?state.shortcuts.filter(s=>s.sector===chat().sector && s.key.toLowerCase().replace(/^\//,'').startsWith(value.slice(1).toLowerCase())).map(s=>btn('insert','/'+esc(s.key.replace(/^\//,''))+' · '+esc(s.text.slice(0,70)),s.id)).join(''):''
+  const cur=chat()
+  const ta=$('#compose textarea')
+  if(!cur||!ta)return
+  const value=ta.value
+  $('#suggest').innerHTML=value.startsWith('/')?state.shortcuts.filter(s=>s.sector===cur.sector && s.key.toLowerCase().replace(/^\//,'').startsWith(value.slice(1).toLowerCase())).map(s=>btn('insert','/'+esc(s.key.replace(/^\//,''))+' · '+esc(s.text.slice(0,70)),s.id)).join(''):''
 }
 const field=(label,key,value='',type='text',extra='required')=>`<label>${label}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`
 const area=(label,key,text,extra='',max=8192)=>`<label>${label}<textarea rows="4" maxlength="${max}" name="${key}" ${extra}>${esc(text)}</textarea></label>`
 const options=(items,current)=>Object.entries(items).map(([id,label])=>`<option value="${esc(id)}" ${current===id?'selected':''}>${esc(label)}</option>`).join('')
 const select=(label,key,items,current)=>`<label>${label}<select name="${key}">${options(items,current)}</select></label>`
 const check=(key,on,label)=>`<label><input type="checkbox" name="${key}" ${on?'checked':''}> ${label}</label>`
-function modal(action,title,html,id='',save='Salvar'){
+function modal(action,title,html,id='',save='Salvar',extraAttr=''){
+  if(!dialog.open)returnFocus=document.activeElement
   closeHistory()
   closeArchive()
+  quickSearchOpen=false
   dialog.classList.remove('wide','archive-dialog')
   dialog.removeAttribute('aria-describedby')
-  dialog.innerHTML=`<form data-form="${action}" data-id="${esc(id)}" class="stack"><div class="row"><h2 id="title">${title}</h2>${btn('cancel','Fechar')}</div>${html}${save?'<button class="primary">'+save+'</button>':''}</form>`
+  dialog.innerHTML=`<form data-form="${action}" data-id="${esc(id)}" ${extraAttr} class="stack"><div class="row"><h2 id="title">${title}</h2>${btn('cancel','Fechar')}</div>${html}${save?'<button class="primary">'+save+'</button>':''}</form>`
   if(!dialog.open)dialog.showModal()
 }
 dialog.onclose=()=>{
   if(!dialog.open){
     closeHistory()
     closeArchive()
+    quickSearchOpen=false
     dialog.classList.remove('wide','archive-dialog')
     dialog.removeAttribute('aria-describedby')
     dialog.replaceChildren()
@@ -686,16 +862,25 @@ function mergeHistory(chatMessages,remoteMessages,{excludeNotes=false}={}){
   return merged
 }
 const kindLabels={image:'Imagem',audio:'Áudio',video:'Vídeo',document:'Documento',sticker:'Figurinha',location:'Localização',contact:'Contato',vcard:'Contato',reaction:'Reação'}
-function renderHistoryMessage(m,contactLike,phone,recoveringId){
+function highlightEsc(text,q=''){
+  const raw=String(text||'')
+  const term=String(q||'').trim()
+  if(!term)return esc(raw)
+  const safe=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  const parts=raw.split(new RegExp('('+safe+')','gi'))
+  return parts.map((p,i)=>i%2===1?`<mark class="hl">${esc(p)}</mark>`:esc(p)).join('')
+}
+function renderHistoryMessage(m,contactLike,phone,recoveringId,q=''){
   const isAuto=m.direction==='out'&&!m.imported&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
   const from=authorOf(m,contactLike,m.imported)
   const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
   const kindTag=m.kind&&m.kind!=='text'&&!isContact?`<span class="tag-pill">${esc(kindLabels[m.kind]||m.kind)}</span> `:''
   const originTag=m.imported?' · WhatsApp':''
   const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.imported?' hist-wa':'')+(m.deletedAt?' deleted':'')
+  const rawText=m.text||(m.media?.name||'')
   const bodyHtml=m.deletedAt
     ? '<p class="msg-deleted">Mensagem apagada</p>'
-    : `${isContact?'':`<p>${kindTag}${esc(m.text||(m.media?.name||''))}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
+    : `${isContact?'':`<p>${kindTag}${highlightEsc(rawText,q)}</p>`}${mediaHtml(m.media,m.kind,m.text)}`
   const recoverHtml=m.recoverable&&!m.deletedAt&&phone&&m.id
     ? `<div class="media-actions">${btn('recoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
     : ''
@@ -703,10 +888,10 @@ function renderHistoryMessage(m,contactLike,phone,recoveringId){
 }
 function openHistoryDialog(c){
   if(!c||!hasHistoryContract(c))return
+  if(!dialog.open)returnFocus=document.activeElement
   closeArchive()
-  returnFocus=document.activeElement
   const tok=++historyToken
-  historyModal={chatId:c.id,token:tok,remote:[],nextBefore:null,loading:true,requesting:false,loaded:false,error:'',status:'',recoveringId:null}
+  historyModal={chatId:c.id,token:tok,batchToken:0,remote:[],nextBefore:null,loading:true,requesting:false,loaded:false,error:'',status:'',recoveringId:null,lastHtml:''}
   dialog.classList.remove('archive-dialog')
   dialog.classList.add('wide')
   dialog.setAttribute('aria-describedby','history-disclaimer')
@@ -722,39 +907,41 @@ function openHistoryDialog(c){
     <div id="history-scroll" class="history-scroll"></div>
   </section>`
   if(!dialog.open)dialog.showModal()
-  renderHistoryBody()
+  renderHistoryBody('bottom')
   void loadHistoryBatch(false)
 }
 async function loadHistoryBatch(older){
   if(!historyModal)return
   const {chatId:targetId,token:tok}=historyModal
+  const bTok=++historyModal.batchToken
   const before=older?historyModal.nextBefore:''
   if(older && !before)return
   historyModal.loading=true
   historyModal.error=''
-  renderHistoryBody()
+  renderHistoryBody('keep')
   try{
     const data=await fetchHistoryPage({chatId:targetId,before})
-    if(!historyModal||historyModal.token!==tok||historyModal.chatId!==targetId||!state)return
+    if(!historyModal||historyModal.token!==tok||historyModal.batchToken!==bTok||historyModal.chatId!==targetId||!state)return
     historyModal.remote=older?[...historyModal.remote,...data.messages]:data.messages
     historyModal.nextBefore=data.nextBefore
     historyModal.loaded=true
     historyModal.loading=false
-    renderHistoryBody(older)
+    renderHistoryBody(older?'preserve-top':'bottom')
   }catch(e){
-    if(!historyModal||historyModal.token!==tok)return
+    if(!historyModal||historyModal.token!==tok||historyModal.batchToken!==bTok)return
     historyModal.loading=false
     historyModal.error=e.message||'Não foi possível carregar o histórico'
-    renderHistoryBody()
+    renderHistoryBody('keep')
   }
 }
-function renderHistoryBody(preserveScroll=false){
+function renderHistoryBody(scrollMode='keep'){
   if(!historyModal||!state||!dialog.open)return
   const c=state.chats.find(x=>x.id===historyModal.chatId)
   if(!c){closeHistory();dialog.close();return}
   const scroll=$('#history-scroll')
   if(!scroll)return
   const prevHeight=scroll.scrollHeight,prevTop=scroll.scrollTop
+  const nearBottom=prevHeight-scroll.clientHeight-prevTop<65
   const reqBtn=dialog.querySelector('[data-do="historyRequest"]')
   const relBtn=dialog.querySelector('[data-do="historyReload"]')
   if(reqBtn)reqBtn.disabled=historyModal.requesting
@@ -777,11 +964,19 @@ function renderHistoryBody(preserveScroll=false){
     : (historyModal.loaded&&!historyModal.error?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
   const itemsHtml=merged.map(m=>renderHistoryMessage(m,c,c.phone,historyModal.recoveringId)).join('')
     ||(historyModal.loading?'<small>Carregando mensagens…</small>':historyModal.error?'<small>Não foi possível obter mensagens do WhatsApp no momento.</small>':'<small>Nenhuma mensagem disponível.</small>')
-  scroll.innerHTML=`<div class="stack">
+  const nextHtml=`<div class="stack">
     <div><h3>Protocolos de atendimento</h3>${protoHtml}</div>
     <div class="stack"><h3>Histórico unificado de mensagens</h3>${moreHtml}<div class="history-log" role="log" aria-label="Histórico unificado">${itemsHtml}</div></div>
   </div>`
-  if(preserveScroll)scroll.scrollTop=Math.max(0,prevTop+(scroll.scrollHeight-prevHeight))
+  if(historyModal.lastHtml!==nextHtml){
+    historyModal.lastHtml=nextHtml
+    scroll.innerHTML=nextHtml
+    if(scrollMode==='bottom'||(scrollMode==='keep'&&nearBottom))scroll.scrollTop=scroll.scrollHeight
+    else if(scrollMode==='preserve-top')scroll.scrollTop=Math.max(0,prevTop+(scroll.scrollHeight-prevHeight))
+    else scroll.scrollTop=prevTop
+  }else if(scrollMode==='bottom'){
+    scroll.scrollTop=scroll.scrollHeight
+  }
 }
 const archiveTypeLabels={all:'Todos',text:'Texto',image:'Imagens',document:'Documentos',audio:'Áudio',contact:'Contatos'}
 function matchesArchiveType(m,type){
@@ -797,16 +992,16 @@ function matchesArchiveType(m,type){
 }
 function openArchiveDialog(initialChat=null){
   if(!state)return
+  if(!dialog.open)returnFocus=document.activeElement
   closeHistory()
   closeArchive()
-  returnFocus=document.activeElement
   const tok=++archiveToken
   const selected=initialChat?{phone:initialChat.phone,name:initialChat.name||initialChat.phone,chatId:initialChat.id}:null
   archiveModal={
-    token:tok,msgToken:++archiveMsgToken,
+    token:tok,msgToken:++archiveMsgToken,contactToken:0,
     contactQuery:'',contacts:[],more:false,loadingContacts:true,contactsLoaded:false,contactsError:'',
     selected,msgQuery:'',typeFilter:'all',remote:[],nextBefore:null,loadingMsgs:!!selected,msgsLoaded:false,msgsError:'',
-    requesting:false,status:'',recoveringId:null
+    requesting:false,status:'',recoveringId:null,lastHtml:''
   }
   dialog.classList.add('wide','archive-dialog')
   dialog.setAttribute('aria-describedby','archive-disclaimer')
@@ -823,6 +1018,7 @@ function openArchiveDialog(initialChat=null){
         <div id="archive-detail-head"></div>
         <div id="archive-detail-alert" class="history-alert" role="alert"></div>
         <div id="archive-detail-body" class="archive-msgs"></div>
+        <div id="archive-detail-foot"></div>
       </div>
     </div>
   </section>`
@@ -834,13 +1030,14 @@ function openArchiveDialog(initialChat=null){
     archiveSearchTimer=setTimeout(()=>void loadArchiveContacts(false),240)
   }
   renderArchiveContacts()
-  renderArchiveDetail()
+  renderArchiveDetail('bottom')
   void loadArchiveContacts(false)
-  if(selected)void loadArchiveMessages(false)
+  if(selected)void loadArchiveMessages(false,'bottom')
 }
 async function loadArchiveContacts(more){
   if(!archiveModal)return
   const tok=archiveModal.token
+  const cTok=++archiveContactToken
   const q=archiveModal.contactQuery.trim()
   const offset=more?archiveModal.contacts.length:0
   archiveModal.loadingContacts=true
@@ -848,7 +1045,7 @@ async function loadArchiveContacts(more){
   renderArchiveContacts()
   try{
     const data=await fetchArchiveContacts(q,offset)
-    if(!archiveModal||archiveModal.token!==tok||!state)return
+    if(!archiveModal||archiveModal.token!==tok||cTok!==archiveContactToken||!state)return
     if(more){
       const seen=new Set(archiveModal.contacts.map(x=>x.phone))
       archiveModal.contacts=[...archiveModal.contacts,...data.contacts.filter(x=>!seen.has(x.phone))]
@@ -858,7 +1055,7 @@ async function loadArchiveContacts(more){
     archiveModal.loadingContacts=false
     renderArchiveContacts()
   }catch(e){
-    if(!archiveModal||archiveModal.token!==tok)return
+    if(!archiveModal||archiveModal.token!==tok||cTok!==archiveContactToken)return
     archiveModal.loadingContacts=false
     archiveModal.contactsError=e.message||'Não foi possível carregar contatos do acervo'
     renderArchiveContacts()
@@ -879,29 +1076,29 @@ function renderArchiveContacts(){
   }
   const selPhone=archiveModal.selected?.phone||''
   list.innerHTML=archiveModal.contacts.map(c=>{
-    const linked=c.chatId?state?.chats.find(x=>x.id===c.chatId):null
-    const badge=c.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">Somente WhatsApp</span>'
+    const linked=state?.chats.find(x=>(c.chatId&&x.id===c.chatId)||x.phone===c.phone)||null
+    const badge=linked||c.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">Somente WhatsApp</span>'
     return `<button type="button" class="archive-contact" data-do="archiveSelect" data-id="${esc(c.phone)}" ${pressed(c.phone===selPhone)}>
       ${avatarHtml({id:linked?.id||'',name:c.name,phone:c.phone})}
       <span class="summary"><strong>${esc(c.name||c.phone)}</strong>
-      <small class="mono">${esc(c.phone)}${c.lastAt?' · '+date(c.lastAt):''}</small>
-      ${badge}
+      <span class="contact-meta"><small class="mono">${esc(c.phone)}${c.lastAt?' · '+date(c.lastAt):''}</small>${badge}</span>
       <small>${esc(c.preview||'')}</small></span>
     </button>`
   }).join('')+(archiveModal.more?btn('archiveMoreContacts',archiveModal.loadingContacts?'Carregando…':'Carregar mais contatos','','',archiveModal.loadingContacts?'disabled':''):'')
   observeAvatars(list)
 }
-async function loadArchiveMessages(older){
+async function loadArchiveMessages(older,scrollMode=older?'preserve-top':'bottom'){
   if(!archiveModal?.selected)return
   const tok=archiveModal.token
-  const mTok=older?archiveModal.msgToken:++archiveModal.msgToken
+  const mTok=++archiveMsgToken
+  archiveModal.msgToken=mTok
   const phone=archiveModal.selected.phone
   const q=archiveModal.msgQuery.trim()
   const before=older?archiveModal.nextBefore:''
   if(older && !before)return
   archiveModal.loadingMsgs=true
   archiveModal.msgsError=''
-  renderArchiveDetail()
+  renderArchiveDetail('keep')
   try{
     const data=await fetchHistoryPage({phone,before,q})
     if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok||archiveModal.selected?.phone!==phone||!state)return
@@ -910,15 +1107,67 @@ async function loadArchiveMessages(older){
     archiveModal.nextBefore=data.nextBefore
     archiveModal.msgsLoaded=true
     archiveModal.loadingMsgs=false
-    renderArchiveDetail(older)
+    renderArchiveDetail(scrollMode)
   }catch(e){
     if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok)return
     archiveModal.loadingMsgs=false
     archiveModal.msgsError=e.message||'Não foi possível carregar as mensagens do acervo'
-    renderArchiveDetail()
+    renderArchiveDetail('keep')
   }
 }
-function renderArchiveDetail(preserveScroll=false){
+function renderArchiveFooter(sel,linkedChat){
+  const foot=$('#archive-detail-foot')
+  if(!foot)return
+  if(!sel){foot.replaceChildren();delete foot.dataset.phone;return}
+  let blockMsg=''
+  if(state.wa.status!=='online')blockMsg='WhatsApp desconectado. Conecte o aparelho em Configurações para enviar mensagens.'
+  else if(linkedChat){
+    if(linkedChat.status==='open'&&linkedChat.transferPending&&linkedChat.pendingOwnerId&&linkedChat.pendingOwnerId!==state.me.id)
+      blockMsg='Transferência aguardando aceite de '+user(linkedChat.pendingOwnerId)+'.'
+    else if(linkedChat.status==='open'&&linkedChat.ownerId&&linkedChat.ownerId!==state.me.id&&!admin())
+      blockMsg='Conversa em atendimento por '+user(linkedChat.ownerId)+'.'
+  }else if(!admin()){
+    blockMsg='Somente a administração pode iniciar envio para contatos sem conversa no seu setor.'
+  }
+  if(blockMsg){
+    foot.dataset.phone=''
+    foot.innerHTML=`<small>${esc(blockMsg)}</small>`
+    return
+  }
+  const sig=signatureOf(state.me)
+  if(foot.dataset.phone!==sel.phone||!$('#archive-compose')){
+    foot.dataset.phone=sel.phone
+    foot.innerHTML=`<form id="archive-compose" data-form="archiveSend" data-id="${esc(sel.phone)}">
+      <div id="archive-attach"></div>
+      <input type="file" id="archive-file" hidden>
+      <textarea aria-label="Mensagem no acervo" required maxlength="8192" rows="2" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
+      <small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong>${linkedChat&&linkedChat.status==='closed'?' · reabrirá o atendimento':(!linkedChat?' · iniciará o atendimento':'')}</small>
+      <div class="row">${btn('pickFile','📎','archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart','🎙','archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
+    </form>`
+    const ta=$('#archive-compose textarea')
+    ta.onpaste=e=>{
+      const file=[...(e.clipboardData?.files||[])][0]
+      if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{archivePendingFile=file;renderComposerBars()}}
+    }
+    ta.onkeydown=e=>{
+      if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+        e.preventDefault()
+        if(!busy)$('#archive-compose').requestSubmit()
+      }
+    }
+    const fInput=$('#archive-file')
+    if(fInput)fInput.onchange=()=>{
+      const file=fInput.files?.[0]
+      fInput.value=''
+      if(!file)return
+      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
+      archivePendingFile=file
+      renderComposerBars()
+    }
+    renderComposerBars()
+  }
+}
+function renderArchiveDetail(scrollMode='keep'){
   if(!archiveModal||!dialog.open)return
   const grid=$('#archive-grid')
   const head=$('#archive-detail-head')
@@ -930,31 +1179,36 @@ function renderArchiveDetail(preserveScroll=false){
   if(alertEl)alertEl.textContent=archiveModal.msgsError||''
   if(!sel){
     head.innerHTML=''
+    delete head.dataset.phone
+    archiveModal.lastHtml=''
     body.innerHTML=empty('Selecione um contato do acervo para consultar as mensagens e anexos.')
+    renderArchiveFooter(null,null)
     return
   }
   const linkedChat=state?.chats.find(c=>(sel.chatId&&c.id===sel.chatId)||c.phone===sel.phone)||null
-  if(!head.dataset.phone||head.dataset.phone!==sel.phone){
-    head.dataset.phone=sel.phone
-    head.innerHTML=`<div class="stack" style="gap:8px">
-      <div class="row">
+  if(linkedChat&&!sel.chatId)sel.chatId=linkedChat.id
+  const headKey=sel.phone+'|'+(linkedChat?.id||'')
+  if(head.dataset.phone!==headKey){
+    head.dataset.phone=headKey
+    head.innerHTML=`<div class="stack" style="gap:6px">
+      <div class="row" style="flex-wrap:wrap">
         ${btn('archiveBack','← Contatos','','archive-back ghost-sm')}
-        <div class="summary"><strong>${esc(sel.name||sel.phone)}</strong><small class="mono">${esc(sel.phone)}${linkedChat?' · Vinculado ao sistema':' · Conversa anterior sem atendimento ativo'}</small></div>
-        ${linkedChat?btn('chat','Abrir conversa',linkedChat.id,'ghost-sm'):''}
-      </div>
-      <div class="wrap">
+        <div class="summary"><strong>${esc(sel.name||sel.phone)}</strong><small class="mono">${esc(sel.phone)}${linkedChat?' · No sistema':' · Somente WhatsApp'}</small></div>
         ${btn('archiveRequest','Solicitar ao WhatsApp',sel.phone,'primary ghost-sm')}
         ${btn('archiveReload','Recarregar',sel.phone,'ghost-sm')}
-        <small id="archive-status" aria-live="polite"></small>
+        ${linkedChat?btn('chat','Abrir conversa',linkedChat.id,'ghost-sm'):''}
       </div>
-      <input type="search" id="archive-msg-q" value="${esc(archiveModal.msgQuery)}" placeholder="Buscar texto ou nome de arquivo…" aria-label="Buscar texto ou arquivo neste contato">
-      <div id="archive-type-filters" class="archive-filters"></div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <input type="search" id="archive-msg-q" style="flex:1 1 180px;padding:6px 10px" value="${esc(archiveModal.msgQuery)}" placeholder="Buscar texto ou nome de arquivo…" aria-label="Buscar texto ou arquivo neste contato">
+        <div id="archive-type-filters" class="archive-filters"></div>
+      </div>
+      <small id="archive-status" aria-live="polite"></small>
     </div>`
     $('#archive-msg-q').oninput=e=>{
       if(!archiveModal)return
       archiveModal.msgQuery=e.target.value
       clearTimeout(archiveMsgTimer)
-      archiveMsgTimer=setTimeout(()=>void loadArchiveMessages(false),240)
+      archiveMsgTimer=setTimeout(()=>void loadArchiveMessages(false,'bottom'),240)
     }
   }
   const reqBtn=head.querySelector('[data-do="archiveRequest"]')
@@ -965,19 +1219,20 @@ function renderArchiveDetail(preserveScroll=false){
   if(statusEl)statusEl.textContent=archiveModal.status||(archiveModal.loadingMsgs?'Carregando mensagens…':'')
   const filterBox=$('#archive-type-filters')
   if(filterBox){
-    filterBox.innerHTML=Object.entries(archiveTypeLabels).map(([k,label])=>btn('archiveType',label,k,'',pressed(archiveModal.typeFilter===k))).join('')
+    const fHtml=Object.entries(archiveTypeLabels).map(([k,label])=>btn('archiveType',label,k,'',pressed(archiveModal.typeFilter===k))).join('')
+    if(filterBox.dataset.key!==fHtml){filterBox.innerHTML=fHtml;filterBox.dataset.key=fHtml}
   }
   const prevHeight=body.scrollHeight,prevTop=body.scrollTop
-  // Sem q, mesclar arquivo com chat.messages (excluindo notas internas); com q, usar resultado já combinado do servidor (sem notas internas).
+  const nearBottom=prevHeight-body.clientHeight-prevTop<65
   const baseChatMsgs=!archiveModal.msgQuery.trim()&&linkedChat?linkedChat.messages:[]
   const merged=mergeHistory(baseChatMsgs,archiveModal.remote,{excludeNotes:true})
   const filtered=merged.filter(m=>matchesArchiveType(m,archiveModal.typeFilter))
   const moreHtml=archiveModal.nextBefore
     ? `<div class="row">${btn('archiveMoreMsgs',archiveModal.loadingMsgs?'Carregando…':'Carregar anteriores',sel.phone,'ghost-sm',archiveModal.loadingMsgs?'disabled':'')}</div>`
-    : (archiveModal.msgsLoaded&&!archiveModal.msgsError?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
+    : (archiveModal.msgsLoaded&&!archiveModal.error&&!archiveModal.msgsError?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
   let listHtml=''
   if(filtered.length){
-    listHtml=filtered.map(m=>renderHistoryMessage(m,linkedChat||sel,sel.phone,archiveModal.recoveringId)).join('')
+    listHtml=filtered.map(m=>renderHistoryMessage(m,linkedChat||sel,sel.phone,archiveModal.recoveringId,archiveModal.msgQuery)).join('')
   }else if(archiveModal.loadingMsgs){
     listHtml='<small>Carregando mensagens do acervo…</small>'
   }else if(archiveModal.msgsError){
@@ -989,10 +1244,25 @@ function renderArchiveDetail(preserveScroll=false){
   }else{
     listHtml='<small>Nenhuma mensagem disponibilizada pelo WhatsApp para este contato.</small>'
   }
-  body.innerHTML=`${moreHtml}<div class="history-log" role="log" aria-label="Mensagens do acervo">${listHtml}</div>`
-  if(preserveScroll)body.scrollTop=Math.max(0,prevTop+(body.scrollHeight-prevHeight))
+  const nextHtml=`${moreHtml}<div class="history-log" role="log" aria-label="Mensagens do acervo">${listHtml}</div>`
+  if(archiveModal.lastHtml!==nextHtml){
+    archiveModal.lastHtml=nextHtml
+    body.innerHTML=nextHtml
+    if(scrollMode==='bottom'||(scrollMode==='keep'&&nearBottom))body.scrollTop=body.scrollHeight
+    else if(scrollMode==='preserve-top')body.scrollTop=Math.max(0,prevTop+(body.scrollHeight-prevHeight))
+    else body.scrollTop=prevTop
+  }else if(scrollMode==='bottom'){
+    body.scrollTop=body.scrollHeight
+  }
+  renderArchiveFooter(sel,linkedChat)
 }
-const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',rating:'Avaliação',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
+const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
+function formatAuditAction(raw){
+  if(actions[raw])return actions[raw]
+  if(raw.startsWith('editMessage '))return raw.endsWith('failed')?'Falha ao editar mensagem':'Editou mensagem'
+  if(raw.startsWith('deleteMessage '))return raw.endsWith('failed')?'Falha ao apagar mensagem':'Apagou mensagem'
+  return raw
+}
 function serviceRowHtml(item,index,total){
   const sec=sectors[item.sector]?item.sector:'triagem'
   return `<div class="svc-row">
@@ -1090,9 +1360,41 @@ function management(){
       <small>Conexão não oficial via Baileys. Há risco de desconexão ou bloqueio.</small>
       ${wa.status==='offline'?btn('connect','Conectar','','primary'):btn('disconnect','Desconectar')}`
   }
-  if(view==='team')page.innerHTML=title+(admin()?btn('user','+ Usuário'):'')+state.users.map(u=>`<div class="entry row"><div><strong>${esc(u.name)}</strong>${u.jobTitle?' · '+esc(u.jobTitle):''} <span class="tag-pill">${roles[u.role]}</span><small>${esc(u.login)} · ${u.active?'Ativo':'Inativo'} · ${state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length} em atendimento</small></div>${admin()?btn('user','Editar',u.id):''}</div>`).join('')
-  if(view==='shortcuts')page.innerHTML=title+btn('shortcut','+ Atalho')+state.shortcuts.map(s=>`<div class="entry"><strong>/${esc(s.key.replace(/^\//,''))}</strong> · ${sectors[s.sector]}<p>${esc(s.text)}</p><div class="wrap">${btn('shortcut','Editar',s.id)}${btn('deleteShortcut','Excluir',s.id)}</div></div>`).join('')
-  if(view==='audit')page.innerHTML=title+state.audit.map(a=>`<div class="entry row"><div>${esc(actions[a.action]||a.action)} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')
+  if(view==='team')page.innerHTML=`<div class="page-head">${title}${admin()?btn('user','+ Usuário','','primary'):''}</div>`+state.users.map(u=>{
+    const meta=[u.login,u.active?'Ativo':'Inativo',state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length+' em atendimento'].filter(Boolean).join(' · ')
+    return `<div class="entry row"><div><strong>${esc(u.name)}</strong>${u.jobTitle?' · '+esc(u.jobTitle):''} <span class="tag-pill">${roles[u.role]}</span><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
+  }).join('')
+  if(view==='shortcuts')page.innerHTML=`<div class="page-head">${title}${btn('shortcut','+ Atalho','','primary')}</div>`+(state.shortcuts.map(s=>`<div class="entry"><strong>/${esc(s.key.replace(/^\//,''))}</strong> · ${sectors[s.sector]}<p>${esc(s.text)}</p><div class="wrap">${btn('shortcut','Editar',s.id)}${btn('deleteShortcut','Excluir',s.id)}</div></div>`).join('')||empty('Nenhum atalho cadastrado para o seu setor.'))
+  if(view==='audit')page.innerHTML=`<div class="page-head">${title}</div>`+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
+}
+function openQuickSearch(){
+  if(!state)return
+  if(!dialog.open)returnFocus=document.activeElement
+  closeHistory()
+  closeArchive()
+  quickSearchOpen=true
+  dialog.classList.remove('wide','archive-dialog')
+  dialog.removeAttribute('aria-describedby')
+  dialog.innerHTML=`<div class="stack"><div class="row"><h2 id="title">Ir para… (Ctrl+K)</h2>${btn('cancel','Fechar')}</div>
+    <input type="search" id="quick-k-input" placeholder="Conversa, telefone, protocolo ou tela…" aria-label="Busca rápida">
+    <div id="quick-k-list" class="k-list"></div></div>`
+  if(!dialog.open)dialog.showModal()
+  const inp=$('#quick-k-input'), box=$('#quick-k-list')
+  const draw=()=>{
+    const q=inp.value.trim().toLowerCase()
+    const navItems=Object.entries(tabs).filter(([k])=>(admin()||!['audit','config'].includes(k))&&(k!=='ranking'||hasRankingContract(state)))
+      .filter(([,label])=>!q||label.toLowerCase().includes(q))
+      .map(([k,label])=>`<button type="button" data-do="view" data-id="${esc(k)}"><span>${esc(label)}</span><small>Tela</small></button>`)
+    const chatItems=state.chats.filter(c=>!q||[c.name,c.phone,c.protocol,c.cpf,...c.tags].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,12)
+      .map(c=>`<button type="button" data-do="chat" data-id="${esc(c.id)}"><span>${esc(c.name||c.phone)}</span><small class="mono">${esc(c.protocol||c.phone)}</small></button>`)
+    box.innerHTML=[...chatItems,...navItems].join('')||'<small>Nenhum resultado.</small>'
+  }
+  inp.oninput=draw
+  inp.onkeydown=e=>{
+    if(e.key==='Enter'){e.preventDefault();box.querySelector('button')?.click()}
+  }
+  draw()
+  inp.focus()
 }
 async function click(cmd,id,btnEl){
   const c=chat()
@@ -1111,12 +1413,28 @@ async function click(cmd,id,btnEl){
     case 'copyValue':return copyText(id,'Protocolo de atendimento')
     case 'history':return openHistoryDialog(state?.chats.find(x=>x.id===id)||c)
     case 'archive':return openArchiveDialog(id?state?.chats.find(x=>x.id===id)||null:null)
+    case 'pickFile':{
+      const el=id==='archive'?$('#archive-file'):$('#compose-file')
+      el?.click()
+      return
+    }
+    case 'clearAttach':{
+      if(id==='archive')archivePendingFile=null
+      else pendingFile=null
+      renderComposerBars()
+      return
+    }
+    case 'recStart':return startRecording(id==='archive'?'archive':'main')
+    case 'recSend':return stopRecording(false)
+    case 'recCancel':return stopRecording(true)
     case 'archiveBack':
       if(archiveModal){
         archiveModal.selected=null
+        archivePendingFile=null
+        if(recorder?.scope==='archive')stopRecording(true)
         const head=$('#archive-detail-head')
         if(head)delete head.dataset.phone
-        renderArchiveDetail()
+        renderArchiveDetail('keep')
         renderArchiveContacts()
       }
       return
@@ -1124,6 +1442,8 @@ async function click(cmd,id,btnEl){
       if(!archiveModal)return
       const picked=archiveModal.contacts.find(x=>x.phone===id)
       if(!picked)return
+      archivePendingFile=null
+      if(recorder?.scope==='archive')stopRecording(true)
       archiveModal.selected={phone:picked.phone,name:picked.name,chatId:picked.chatId}
       archiveModal.msgQuery=''
       archiveModal.typeFilter='all'
@@ -1132,22 +1452,23 @@ async function click(cmd,id,btnEl){
       archiveModal.msgsLoaded=false
       archiveModal.msgsError=''
       archiveModal.status=''
+      archiveModal.lastHtml=''
       renderArchiveContacts()
-      renderArchiveDetail()
-      return loadArchiveMessages(false)
+      renderArchiveDetail('bottom')
+      return loadArchiveMessages(false,'bottom')
     }
     case 'archiveMoreContacts':return loadArchiveContacts(true)
-    case 'archiveMoreMsgs':return loadArchiveMessages(true)
+    case 'archiveMoreMsgs':return loadArchiveMessages(true,'preserve-top')
     case 'archiveType':
       if(archiveModal){
         archiveModal.typeFilter=id in archiveTypeLabels?id:'all'
-        renderArchiveDetail()
+        renderArchiveDetail('bottom')
       }
       return
     case 'archiveReload':
       if(archiveModal){
         archiveModal.status=''
-        return loadArchiveMessages(false)
+        return loadArchiveMessages(false,'bottom')
       }
       return
     case 'archiveRequest':{
@@ -1156,20 +1477,20 @@ async function click(cmd,id,btnEl){
       archiveModal.requesting=true
       archiveModal.msgsError=''
       archiveModal.status='Solicitando histórico ao WhatsApp…'
-      renderArchiveDetail()
+      renderArchiveDetail('keep')
       try{
         await act({action:'history',phone})
         if(archiveModal&&archiveModal.token===tok&&archiveModal.selected?.phone===phone){
           archiveModal.requesting=false
           archiveModal.status='Solicitação enviada ao WhatsApp. Clique em Recarregar após alguns instantes.'
-          renderArchiveDetail()
+          renderArchiveDetail('keep')
         }
       }catch(e){
         if(archiveModal&&archiveModal.token===tok){
           archiveModal.requesting=false
           archiveModal.status=''
           archiveModal.msgsError=e.message||'Não foi possível solicitar o histórico ao WhatsApp'
-          renderArchiveDetail()
+          renderArchiveDetail('keep')
         }
         notice(e.message)
       }
@@ -1183,19 +1504,26 @@ async function click(cmd,id,btnEl){
         const tok=historyModal.token
         historyModal.recoveringId=id
         historyModal.error=''
-        renderHistoryBody()
+        renderHistoryBody('keep')
         try{
           await act({action:'recoverMedia',phone,messageId:id})
           if(historyModal&&historyModal.token===tok){
             historyModal.recoveringId=null
+            const fresh=await fetchHistoryPage({chatId:historyModal.chatId})
+            if(historyModal&&historyModal.token===tok){
+              const byId=new Map(fresh.messages.map(m=>[m.id,m]))
+              historyModal.remote=historyModal.remote.map(m=>byId.get(m.id)||m)
+              const found=historyModal.remote.find(m=>m.id===id)
+              if(found&&!found.media){found.recoverable=false;found.media={id,url:'/api/archive-media/'+encodeURIComponent(id),name:found.text||'anexo',mime:'application/octet-stream'}}
+              renderHistoryBody('keep')
+            }
             notice('Mídia recuperada com sucesso')
-            await loadHistoryBatch(false)
           }
         }catch(e){
           if(historyModal&&historyModal.token===tok){
             historyModal.recoveringId=null
             historyModal.error=e.message||'Não foi possível recuperar a mídia arquivada.'
-            renderHistoryBody()
+            renderHistoryBody('keep')
           }
           notice(e.message||'Não foi possível recuperar a mídia arquivada.')
         }
@@ -1206,19 +1534,26 @@ async function click(cmd,id,btnEl){
         const tok=archiveModal.token
         archiveModal.recoveringId=id
         archiveModal.msgsError=''
-        renderArchiveDetail()
+        renderArchiveDetail('keep')
         try{
           await act({action:'recoverMedia',phone,messageId:id})
           if(archiveModal&&archiveModal.token===tok){
             archiveModal.recoveringId=null
+            const fresh=await fetchHistoryPage({phone,q:archiveModal.msgQuery.trim()})
+            if(archiveModal&&archiveModal.token===tok){
+              const byId=new Map(fresh.messages.map(m=>[m.id,m]))
+              archiveModal.remote=archiveModal.remote.map(m=>byId.get(m.id)||m)
+              const found=archiveModal.remote.find(m=>m.id===id)
+              if(found&&!found.media){found.recoverable=false;found.media={id,url:'/api/archive-media/'+encodeURIComponent(id),name:found.text||'anexo',mime:'application/octet-stream'}}
+              renderArchiveDetail('keep')
+            }
             notice('Mídia recuperada com sucesso')
-            await loadArchiveMessages(false)
           }
         }catch(e){
           if(archiveModal&&archiveModal.token===tok){
             archiveModal.recoveringId=null
             archiveModal.msgsError=e.message||'Não foi possível recuperar a mídia arquivada.'
-            renderArchiveDetail()
+            renderArchiveDetail('keep')
           }
           notice(e.message||'Não foi possível recuperar a mídia arquivada.')
         }
@@ -1229,7 +1564,7 @@ async function click(cmd,id,btnEl){
       btnEl?.closest('details')?.removeAttribute('open')
       const m=c?.messages.find(x=>x.id===id)
       if(!c||!m||!m.canEdit||m.deletedAt)return
-      return modal('editMessage','Editar mensagem',`<div class="callout">A solicitação de edição será enviada ao WhatsApp. A atualização depende do recebimento no aplicativo do destinatário.</div>${area('Novo texto da mensagem','text',m.text,'required')}`,m.id,'Enviar edição')
+      return modal('editMessage','Editar mensagem',`<div class="callout">A solicitação de edição será enviada ao WhatsApp. A atualização depende do recebimento no aplicativo do destinatário.</div>${area('Novo texto da mensagem','text',m.text,'required')}`,m.id,'Enviar edição',`data-chat-id="${esc(c.id)}"`)
     }
     case 'deleteMsg':{
       btnEl?.closest('details')?.removeAttribute('open')
@@ -1315,23 +1650,32 @@ async function click(cmd,id,btnEl){
       if(state)render(true)
       return
     case 'mode':{
-      const value=$('#compose textarea').value
+      const ta=$('#compose textarea')
+      const value=ta?.value||''
       if(value && !confirm('Descartar rascunho e mudar o tipo de mensagem?'))return
+      if(chatId)drafts.delete(chatId+':'+mode)
+      pendingFile=null
+      if(recorder?.scope==='main')stopRecording(true)
       mode=mode==='send'?'note':'send'
-      thread();return $('#compose textarea').focus()
+      thread();return $('#compose textarea')?.focus()
     }
     case 'quick':case 'insert':{
       const input=$('#compose textarea')
+      if(!input)return
       if(cmd==='quick' && input.value && !confirm('Substituir rascunho por um atalho?'))return
-      input.value=cmd==='quick'?'/':state.shortcuts.find(s=>s.id===id).text
+      const sc=cmd==='quick'?null:state.shortcuts.find(s=>s.id===id)
+      if(cmd==='insert'&&!sc)return
+      input.value=cmd==='quick'?'/':sc.text
+      if(chatId)drafts.set(chatId+':'+mode,input.value)
       suggest();return input.focus()
     }
     case 'start':return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
     case 'transfer':
+      if(!c)return
       modal(cmd,'Transferir','<div class="callout">Ao transferir, o cliente receberá aviso de encaminhamento. A conversa ficará aguardando aceite explícito do atendente designado ou da fila pelo botão Assumir.</div>'+select('Setor','sector',sectors,c.sector)+select('Responsável','ownerId',{}),c.id,'Transferir')
       $('dialog select[name=sector]').onchange=owners
       return owners()
-    case 'edit':return ficha(c)
+    case 'edit':return c&&ficha(c)
     case 'shortcut':{
       const s=state.shortcuts.find(t=>t.id===id)||{}
       return modal(cmd,'Resposta rápida',select('Setor','sector',admin()?sectors:{[state.me.role]:roles[state.me.role]},s.sector)+field('Atalho sem /','key',s.key,'text','required maxlength="60"')+area('Resposta','text',s.text),id)
@@ -1355,12 +1699,33 @@ async function click(cmd,id,btnEl){
   }
   const question={disconnect:'Desconectar o WhatsApp da equipe?',close:'Encerrar atendimento?',deleteShortcut:'Excluir este atalho?'}[cmd]
   if(question&&!confirm(question))return
+  if(['claim','close','reopen'].includes(cmd)&&!c)return
   await act({action:cmd,...(id?{id}:['claim','close','reopen'].includes(cmd)?{chatId:c.id}:{})})
 }
 document.addEventListener('click',e=>{
+  const speedBtn=e.target.closest('button[data-audio-speed]')
+  if(speedBtn){
+    const audio=speedBtn.closest('.audio-wrap')?.querySelector('audio')
+    if(audio){
+      const speeds=[1,1.5,2]
+      const cur=Number(speedBtn.dataset.audioSpeed)||1
+      const next=speeds[(speeds.indexOf(cur)+1)%speeds.length]
+      audio.playbackRate=next
+      speedBtn.dataset.audioSpeed=String(next)
+      speedBtn.textContent=next+'×'
+    }
+    return
+  }
   if(!e.target.closest('.msg-menu'))document.querySelectorAll('.msg-menu[open]').forEach(d=>d.removeAttribute('open'))
   const button=e.target.closest('button[data-do]')
   if(button)click(button.dataset.do,button.dataset.id,button).catch(e=>notice(e.message))
+})
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&state){
+    e.preventDefault()
+    if(quickSearchOpen&&dialog.open)dialog.close()
+    else openQuickSearch()
+  }
 })
 document.addEventListener('submit',async e=>{
   const form=e.target,action=form.dataset.form
@@ -1369,6 +1734,45 @@ document.addEventListener('submit',async e=>{
   const id=form.dataset.id
   const values=Object.fromEntries(new FormData(form))
   if(id)values.id=id
+  if(action==='compose'&&mode==='send'&&pendingFile){
+    const file=pendingFile
+    const caption=String(values.text||'').trim()
+    try{
+      await uploadMedia({chatId,file,caption,ptt:false})
+      pendingFile=null
+      drafts.delete(chatId+':send')
+      if(form.isConnected){form.reset();suggest();$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
+      renderComposerBars()
+      notice('Arquivo enviado')
+    }catch(err){notice(err.message)}
+    return
+  }
+  if(action==='archiveSend'){
+    const sel=archiveModal?.selected
+    if(!sel)return
+    if(archivePendingFile){
+      const file=archivePendingFile
+      const caption=String(values.text||'').trim()
+      try{
+        await uploadMedia({phone:sel.phone,name:sel.name||'',file,caption,ptt:false})
+        archivePendingFile=null
+        if(form.isConnected)form.reset()
+        renderComposerBars()
+        renderArchiveDetail('bottom')
+        notice('Arquivo enviado')
+      }catch(err){notice(err.message)}
+      return
+    }
+    const text=String(values.text||'').trim()
+    if(!text)return
+    try{
+      await act({action:'archiveSend',phone:sel.phone,name:sel.name||'',text})
+      if(form.isConnected){form.reset();form.elements.text.focus()}
+      renderArchiveDetail('bottom')
+      notice('Mensagem enviada')
+    }catch(err){notice(err.message)}
+    return
+  }
   let body={action,...values}
   if(action==='settings'){
     const awayForm=$('#settings')
@@ -1407,7 +1811,7 @@ document.addEventListener('submit',async e=>{
   if(action==='start')body.phone=values.phone.replace(/\D/g,'')
   if(action==='compose')body={action:mode,chatId,text:values.text}
   if(action==='transfer')body={action,chatId:id,sector:values.sector,ownerId:values.ownerId||null}
-  if(action==='editMessage')body={action,chatId,messageId:id,text:values.text}
+  if(action==='editMessage')body={action,chatId:form.dataset.chatId||chatId,messageId:id,text:values.text}
   if(action==='edit'){
     const target=state?.chats.find(x=>x.id===id)||chat()
     body.chatId=id
@@ -1419,6 +1823,7 @@ document.addEventListener('submit',async e=>{
     await act(body)
     if(dialog.contains(form))dialog.close()
     if(action==='compose' && form.isConnected){
+      drafts.delete(chatId+':'+mode)
       if(form.elements.text.value===values.text)form.reset()
       suggest()
       $('#history').scrollTop=$('#history').scrollHeight

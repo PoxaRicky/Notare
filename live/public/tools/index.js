@@ -42,8 +42,9 @@ function paletteIndex(seed) {
 function buildRanking(state) {
   if (!Array.isArray(state?.ranking)) return null
   const usersById = new Map((Array.isArray(state.users) ? state.users : []).map(u => [u.id, u]))
+  const activeOnly = state.ranking.filter(r => r.active !== false)
   const rated = r => r.ratingAvg !== null && r.ratingAvg !== undefined && Number.isFinite(Number(r.ratingAvg))
-  const sorted = [...state.ranking].sort((a, b) => {
+  const sorted = [...activeOnly].sort((a, b) => {
     const ar = rated(a), br = rated(b)
     if (ar !== br) return ar ? -1 : 1
     if (ar && br && Number(b.ratingAvg) !== Number(a.ratingAvg)) return Number(b.ratingAvg) - Number(a.ratingAvg)
@@ -286,9 +287,10 @@ function indicators({chats,users},target=targetMinutes) {
         user.chats.add(c.id)
       }
     }
-    if(awaiting) pending.push(c)
+    if(awaiting && c.status!=='closed') pending.push(c)
     if(c.status==='closed') {
-      if(staff.has(c.ownerId)) staff.get(c.ownerId).closed++
+      const closedOwner=c.ownerId||c.protocols?.at(-1)?.ownerId
+      if(closedOwner && staff.has(closedOwner)) staff.get(closedOwner).closed++
       if(reply && Number.isSafeInteger(c.closedAt) && c.closedAt>=reply.at) service.push(c.closedAt-reply.at)
     }
   }
@@ -335,7 +337,9 @@ function report(root,state,openChat,navigate) {
   const [download,print]=root.querySelectorAll('header button')
   root.querySelector('form').onsubmit=e=>{
     e.preventDefault()
-    targetMinutes=e.currentTarget.elements.targetMinutes.valueAsNumber
+    const val=e.currentTarget.elements.targetMinutes.valueAsNumber
+    if(!Number.isFinite(val)||val<1||val>525600)return
+    targetMinutes=Math.round(val)
     report(root,state,openChat,navigate)
     root.querySelector('input').focus()
   }

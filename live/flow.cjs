@@ -50,8 +50,8 @@ function createFlow({db,get,all,run}){
   }catch(e){db.exec('ROLLBACK');throw e}
   function describe(c){
     const rows=all('SELECT id,startedAt,closedAt,ownerId,legacy,service FROM cycles WHERE chatId=? ORDER BY id',c.id)
-    c.service=rows.at(-1).service
-    c.legacyProtocol=rows[0].legacy||''
+    c.service=rows.at(-1)?.service||''
+    c.legacyProtocol=rows[0]?.legacy||''
     c.protocols=rows.map(({id,startedAt,closedAt,ownerId})=>({
       protocol:protocol(id),startedAt,closedAt,ownerId:closedAt===null?c.ownerId:ownerId
     }))
@@ -60,7 +60,7 @@ function createFlow({db,get,all,run}){
     if(get('SELECT 1 FROM survey_inputs WHERE external=?',external))return true
     if(c?.status!=='closed'||!/^\d{1,2}$/.test(text.trim()))return false
     const row=current(c.id)
-    if(!row.asked)return false
+    if(!row?.asked)return false
     run('INSERT INTO survey_inputs VALUES(?)',external)
     if(/^[1-5]$/.test(text.trim()))run('UPDATE cycles SET rating=? WHERE id=? AND rating IS NULL',Number(text),row.id)
     return true

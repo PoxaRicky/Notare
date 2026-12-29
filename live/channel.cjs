@@ -102,7 +102,8 @@ function unseal(key,row) {
 function mediaReference(kind, item, jid) {
   const mime = typeof item.mimetype === 'string' && item.mimetype.split(';')[0].trim().toLowerCase()
   const size = Number(item.fileLength)
-  if (!formats.has(mime) || (kind !== 'document' && !mime.startsWith(kind+'/')) ||
+  const kindOk = kind === 'document' || (kind === 'sticker' && mime === 'image/webp') || mime.startsWith(kind+'/')
+  if (!formats.has(mime) || !kindOk ||
       !Number.isSafeInteger(size) || size < 1 || size > MAX || item.mediaKey?.length !== 32 ||
       item.fileSha256?.length !== 32 || !(item.directPath || item.url)) return
   return { jid, item:{ mimetype:mime, fileLength:size, fileName:item.fileName?.slice(0,255),
@@ -285,10 +286,11 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       let imports = Promise.resolve()
       function enqueue(messages, ownOnly = false) {
         if (!history || !active() || !Array.isArray(messages)) return
+        const ordered = [...messages].sort((a, b) => (timestamp(b?.messageTimestamp) || 0) - (timestamp(a?.messageTimestamp) || 0))
         imports = imports.then(async () => {
-          for (let offset=0; offset<messages.length && active(); offset+=250) {
+          for (let offset=0; offset<ordered.length && active(); offset+=250) {
             const batch = [], ids = new Set()
-            for (const msg of messages.slice(offset,offset+250)) {
+            for (const msg of ordered.slice(offset,offset+250)) {
               const key = msg?.key
               if (!active()) return
               if (!key || (ownOnly && !key.fromMe)) continue
@@ -309,7 +311,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               batch.forEach(remember)
               await onHistory(batch)
             }
-            if (offset+250 < messages.length) await new Promise(resolve => setImmediate(resolve))
+            if (offset+250 < ordered.length) await new Promise(resolve => setImmediate(resolve))
           }
         }).catch(() => { if (active()) warn() })
       }
@@ -348,7 +350,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (!phone || phone === pn(sock.user?.id) || seen.has(unique)) return
             const body = message.ephemeralMessage?.message || message
             const content = body.documentWithCaptionMessage?.message || body
-            const kind = ['image','audio','document'].find(k => content[k + 'Message'])
+            const kind = ['image','audio','video','document'].find(k => content[k + 'Message'])
             let media = null, text = content.conversation || content.extendedTextMessage?.text || ''
             if (kind) {
               const item = content[kind + 'Message']
@@ -477,6 +479,37 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         }
         return result.key.id
       } catch { throw new Error('Envio incerto. Confira no celular antes de repetir.') }
+    },
+    async sendMedia(phone, { data, mime, name, caption = '', ptt = false } = {}) {
+      if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
+      if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !Buffer.isBuffer(data) || !data.length || data.length > 10485760)
+        throw new Error('Anexo inválido ou acima de 10 MiB')
+      const jid = phone + '@s.whatsapp.net'
+      const rawMime = String(mime || 'application/octet-stream').trim().toLowerCase()
+      const baseMime = rawMime.split(';')[0].trim()
+      const cleanName = String(name || 'arquivo').replace(/[\\/\r\n\x00-\x1f]/g, '_').slice(0, 200) || 'arquivo'
+      const cap = String(caption || '').trim()
+      let payload
+      if (/^image\/(jpeg|png|webp|gif)$/.test(baseMime)) {
+        payload = { image: data, mimetype: baseMime, ...(cap ? { caption: cap } : {}) }
+      } else if (baseMime.startsWith('audio/')) {
+        const audioMime = rawMime.includes('opus') || baseMime === 'audio/ogg' ? 'audio/ogg; codecs=opus' : baseMime
+        payload = { audio: data, mimetype: audioMime, ptt: !!ptt }
+      } else if (/^video\/(mp4|webm)$/.test(baseMime)) {
+        payload = { video: data, mimetype: baseMime, ...(cap ? { caption: cap } : {}) }
+      } else {
+        payload = { document: data, mimetype: baseMime || 'application/octet-stream', fileName: cleanName, ...(cap ? { caption: cap } : {}) }
+      }
+      try {
+        const old = socket
+        const result = await limited(old.sendMessage(jid, payload), 45000)
+        if (!result?.key?.id) throw new Error()
+        if (old === socket) {
+          remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
+          subscribe(old, jid)
+        }
+        return result.key.id
+      } catch { throw new Error('Falha ao enviar anexo. Confira no celular antes de repetir.') }
     }
   }
 }

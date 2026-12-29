@@ -128,8 +128,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       c.tags=JSON.parse(c.tags)
       c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,status,media,external,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
         .map(m=>{
-          const own=modifiable(me,m)
-          return {...m,media:JSON.parse(m.media),canEdit:own,canDelete:own}
+          const media=JSON.parse(m.media)
+          return {...m,media,canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
         })
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
       return c
@@ -160,8 +160,10 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     }})
   const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,visible,audit,broadcast})
   const modifying=new Set()
-  const modifiable=(u,m)=>m.direction==='out'&&m.userId===u.id&&!!m.external&&
-    !m.deletedAt&&!m.media&&!['pending','failed'].includes(m.status)
+  const deletableMsg=(u,m,c)=>m.direction==='out'&&!!m.external&&
+    !m.deletedAt&&!['pending','failed'].includes(m.status)&&
+    (m.userId===u.id||(!m.userId&&(u.role==='admin'||c?.ownerId===u.id)))
+  const editableMsg=(u,m,c)=>deletableMsg(u,m,c)&&!m.media
   const identity=(name,title)=>[name,title].filter(Boolean).join(' - ').replace(/[\r\n]+/g,' ')
   function signed(author,title,body){
     const signature='*'+identity(author,title)+':*\n'
@@ -174,9 +176,10 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     const c=chat(b.chatId)
     check(c,404);permit(visible(u,c))
     const m=get('SELECT * FROM messages WHERE id=? AND chatId=?',str(b.messageId),c.id)
-    check(m,404);permit(modifiable(u,m))
-    conflict(!modifying.has(m.id))
+    check(m,404)
     const edit=b.action==='editMessage'
+    permit(edit?editableMsg(u,m,c):deletableMsg(u,m,c))
+    conflict(!modifying.has(m.id))
     const change=edit?signed(m.authorName,m.authorJobTitle,str(b.text,8192)):null
     const event=b.action+' '+m.id
     modifying.add(m.id)
@@ -191,11 +194,81 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       }
       transaction(()=>{
         if(edit)run('UPDATE messages SET text=?,editedAt=? WHERE id=?',change.text,Date.now(),m.id)
-        else run("UPDATE messages SET text='',media=NULL,deletedAt=? WHERE id=?",Date.now(),m.id)
+        else {
+          const oldMedia=JSON.parse(m.media||'null')
+          run("UPDATE messages SET text='',media=NULL,deletedAt=? WHERE id=?",Date.now(),m.id)
+          if(oldMedia?.id)run('DELETE FROM media WHERE id=? AND chatId=?',oldMedia.id,c.id)
+        }
         run("DELETE FROM wa_archive WHERE phone=? AND direction='out' AND external=?",c.phone,m.external)
         audit(u.id,event+' requested',c.id)
       })
     }finally{modifying.delete(m.id)}
+  }
+  function resolveArchiveTarget(u,phone,fallbackName=''){
+    const cleanPhone=phoneOf(phone)
+    let c=get('SELECT * FROM chats WHERE phone=?',cleanPhone)
+    if(c){
+      permit(visible(u,c))
+      if(c.status==='closed'){
+        transaction(()=>{
+          flow.begin(c)
+          run("UPDATE chats SET status='open',closedAt=NULL,ownerId=?,pendingOwnerId=NULL,transferPending=0,updatedAt=? WHERE id=?",u.id,Date.now(),c.id)
+          audit(u.id,'reopen',c.id)
+        })
+        return chat(c.id)
+      }
+      if(c.transferPending&&c.pendingOwnerId&&c.pendingOwnerId!==u.id)
+        permit(false)
+      if(!c.ownerId){
+        transaction(()=>{
+          conflict(run("UPDATE chats SET pendingOwnerId=NULL,transferPending=0,ownerId=?,updatedAt=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,Date.now(),c.id).changes)
+          audit(u.id,'claim',c.id)
+        })
+        return chat(c.id)
+      }
+      permit(u.role==='admin'||c.ownerId===u.id)
+      return c
+    }
+    permit(u.role==='admin')
+    const knownName=get('SELECT name FROM wa_names WHERE phone=?',cleanPhone)?.name||String(fallbackName||'').trim().slice(0,120)
+    transaction(()=>{
+      c=open(cleanPhone,knownName,'triagem',u.id)
+      audit(u.id,'start',c.id)
+    })
+    return chat(c.id)
+  }
+  async function deliverMedia(c,{data,mime,name,caption='',ptt=false},uid){
+    check(typeof channel.sendMedia==='function',501,'Envio de mídia indisponível no canal')
+    check(Buffer.isBuffer(data)&&data.length>0&&data.length<=10485760,400,'Arquivo inválido ou acima de 10 MiB')
+    const id=uuid(), mediaId=uuid()
+    const {name:author,jobTitle}=get('SELECT name,jobTitle FROM users WHERE id=?',uid)
+    const rawMime=String(mime||'application/octet-stream').trim().toLowerCase()
+    const baseMime=rawMime.split(';')[0].trim()
+    const cleanName=String(name||'arquivo').replace(/[\\/\r\n\x00-\x1f]/g,'_').slice(0,200)||'arquivo'
+    const cleanCaption=String(caption||'').replaceAll('\r\n','\n').trim().slice(0,4096)
+    const sig='*'+identity(author,jobTitle)+':*'
+    const wireCaption=cleanCaption?sig+'\n'+cleanCaption:sig
+    const isAudio=baseMime.startsWith('audio/')
+    const mediaMeta={id:mediaId,name:cleanName,mime:baseMime||'application/octet-stream',size:data.length}
+    transaction(()=>{
+      run('INSERT INTO media VALUES(?,?,?)',mediaId,c.id,data)
+      run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle) VALUES(?,?,?,'out',?,?,'pending',?,NULL,?,?)",
+        id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle)
+      touch(c.id); audit(uid,'sendMedia',c.id)
+    })
+    let external
+    try{
+      if(isAudio){
+        try{await channel.send(c.phone,cleanCaption?sig+'\n'+cleanCaption:sig+'\nÁudio')}catch{}
+      }
+      external=await channel.sendMedia(c.phone,{data,mime:rawMime,name:cleanName,caption:isAudio?'':wireCaption,ptt:!!ptt})
+    }catch{}
+    if(stopped)return
+    transaction(()=>{
+      run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
+      if(!external)audit(uid,'failed',c.id)
+    })
+    check(external,502,'Falha no envio do anexo')
   }
   async function deliver(c,text,uid,action){
     const id=uuid()
@@ -321,6 +394,15 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       try{await task}finally{pending.delete(task)}
       return sid
     }
+    if(a==='archiveSend'){
+      check(wa.status==='online',503,'WhatsApp desconectado')
+      const text=str(b.text,8192)
+      const c=resolveArchiveTarget(u,b.phone,b.name||'')
+      const task=deliver(c,text,u.id,'send')
+      pending.add(task)
+      try{await task}finally{pending.delete(task)}
+      return sid
+    }
     let salt,digest,reply
     if(a==='user'){
       permit(u.role==='admin')
@@ -393,7 +475,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
             const owner=b.ownerId?str(b.ownerId):null
             if(owner)check(users().some(t=>t.id===owner&&t.active&&visible(t,b)))
             run('UPDATE chats SET sector=?,ownerId=NULL,pendingOwnerId=?,transferPending=1 WHERE id=?',b.sector,owner,cid)
-            reply=()=>automatic(c,'transferindo seu chamado para o setor responsável, aguarde um momento!','transferNotice')
+            if(wa.status==='online')reply=()=>automatic(c,'transferindo seu chamado para o setor responsável, aguarde um momento!','transferNotice')
             run("INSERT INTO messages(id,chatId,at,direction,text,userId,status,media,external,authorName) VALUES(?,?,?,'note',?,?,'internal',NULL,NULL,?)",uuid(),cid,Date.now(),'Transferência para '+b.sector+' · '+(users().find(t=>t.id===owner)?.name||'fila'),u.id,u.name)
           } else if(a==='close'){
             const prompt=flow.close(c,u.id,settings().flowEnabled&&wa.status==='online')
@@ -444,6 +526,29 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       permit(req.headers['sec-fetch-site']!=='cross-site')
       const {pathname:p,searchParams}=new URL(req.url,expected)
       let sid=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName()+'='))?.split('=')[1]
+      if(req.method==='POST'&&p==='/api/send-media'){
+        const u=session(sid)
+        check(u,401,'Sessão expirada')
+        check(wa.status==='online',503,'WhatsApp desconectado')
+        const chatIdParam=searchParams.get('chatId')
+        const phoneParam=searchParams.get('phone')
+        check(!!chatIdParam||!!phoneParam,400,'Destino obrigatório')
+        if(chatIdParam)owned(u,chatIdParam)
+        const chunks=[]
+        let size=0
+        for await(const chunk of req){size+=chunk.length;check(size<=10485760,413,'Arquivo acima do limite de 10 MiB');chunks.push(chunk)}
+        check(size>0,400,'Arquivo vazio')
+        const c=chatIdParam?owned(u,chatIdParam):resolveArchiveTarget(u,phoneParam,searchParams.get('name')||'')
+        const decodeHeader=h=>{try{return h?decodeURIComponent(String(h)):''}catch{return ''}}
+        const mime=String(req.headers['content-type']||'application/octet-stream').slice(0,120)
+        const name=decodeHeader(req.headers['x-file-name']).slice(0,200)||'arquivo'
+        const caption=decodeHeader(req.headers['x-caption']).slice(0,4096)
+        const ptt=req.headers['x-ptt']==='1'
+        const task=deliverMedia(c,{data:Buffer.concat(chunks),mime,name,caption,ptt},u.id)
+        pending.add(task)
+        try{await task}finally{pending.delete(task)}
+        return json(200,state(session(sid)))
+      }
       if(req.method==='POST'&&p==='/api/action'){
         check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415)
         const chunks=[]
@@ -497,8 +602,10 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         check(match,404)
         const row=get('SELECT chatId FROM media WHERE id=?',match[1])
         check(row,404);permit(visible(u,chat(row.chatId)))
-        const m=JSON.parse(get("SELECT media FROM messages WHERE chatId=? AND json_extract(media,'$.id')=?",row.chatId,match[1]).media)
-        const inline=/^(image\/(png|jpeg|gif|webp)|application\/pdf|audio\/(mpeg|ogg|mp4|wav))$/.test(m.mime)
+        const msgRow=get("SELECT media FROM messages WHERE chatId=? AND json_extract(media,'$.id')=?",row.chatId,match[1])
+        check(msgRow?.media,404)
+        const m=JSON.parse(msgRow.media)
+        const inline=/^(image\/(png|jpeg|gif|webp)|application\/pdf|audio\/(mpeg|ogg|mp4|wav|webm)|video\/(mp4|webm))$/.test(String(m.mime||'').split(';')[0].trim().toLowerCase())
         res.setHeader('Content-Type',inline?m.mime:'application/octet-stream')
         res.setHeader('Content-Disposition',(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(m.name.toWellFormed().replace(/[\\/\r\n]/g,'_')))
         return res.end(get('SELECT data FROM media WHERE id=?',m.id).data)

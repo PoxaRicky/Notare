@@ -15,6 +15,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
     server=createServer({home,origin:'',adminPassword:password,createChannel(h){
       hooks=h
       return {close(){},send(p,text){sent.push(text);return 'out'+sent.length},
+        sendMedia(p,item){sent.push('MEDIA:'+item.name+':'+item.mime+':'+(item.ptt?'ptt':'file')+':'+(item.caption||''));return 'med'+sent.length},
         editMessage(...args){changes.push(args)},
         deleteMessage(...args){if(!changes.length)throw Error();changes.push(args)},
         requestHistory(p,anchor){history=anchor},profilePhoto(){return photo()}}
@@ -87,16 +88,22 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.ok(own.canEdit&&own.canDelete)
   const target={...ref,messageId:own.id}
   await admin.post('deleteMessage',target,403)
-  await ana.post('deleteMessage',{...ref,messageId:c.messages[1].id},403)
+  await ana.post('deleteMessage',{...ref,messageId:c.messages[0].id},403)
   await ana.post('deleteMessage',target,502)
   assert.equal((await current()).messages.find(m=>m.id===own.id).text,'Olá')
   await ana.post('editMessage',{...target,text:'Corrigido'})
   assert.deepEqual(changes[0],[phone,own.external,'*Ana Silva - Escrevente autorizado:*\nCorrigido'])
   assert.ok((await current()).messages.find(m=>m.id===own.id).editedAt)
+  const autoMsg=(await ana.state()).chats[0].messages.find(m=>m.direction==='out'&&!m.userId&&m.external)
+  assert.ok(autoMsg&&autoMsg.canEdit&&autoMsg.canDelete)
+  await ana.post('editMessage',{...ref,messageId:autoMsg.id,text:'Automática ajustada'})
+  assert.deepEqual(changes[1],[phone,autoMsg.external,'*Atendimento automático:*\nAutomática ajustada'])
+  await ana.post('deleteMessage',{...ref,messageId:autoMsg.id})
+  assert.deepEqual(changes[2],[phone,autoMsg.external])
   const echo={phone,id:own.external,at:3,text:'Corrigido',direction:'out'}
   await ana.post('deleteMessage',target)
   hooks.onHistory([echo])
-  assert.deepEqual(changes[1],[phone,own.external])
+  assert.deepEqual(changes[3],[phone,own.external])
   await ana.post('deleteMessage',target,403)
   assert.ok(!JSON.stringify(await admin.state()).includes('Corrigido'))
   assert.ok(!(await (await ana.get(route('history'))).text()).includes('Corrigido'))
@@ -135,7 +142,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.notEqual(next.protocol,c.protocol)
   assert.equal(next.protocols[0].ownerId,id)
   assert.equal(next.sector,'protesto')
-  assert.equal(next.messages.find(m=>m.deletedAt&&m.text==='').authorName,'Ana Silva')
+  assert.equal(next.messages.find(m=>m.id===own.id&&m.deletedAt&&m.text==='').authorName,'Ana Silva')
   assert.ok(next.messages.filter(m=>m.direction==='out'&&!m.userId).every(m=>m.authorName==='Atendimento automático'))
   assert.ok(!next.messages.some(m=>m.text==='5'))
   hooks.onHistory([{phone,id:'4',at:2,text:'5',direction:'in'}])
@@ -159,6 +166,26 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   await incoming('10','oi',{phone:'5511000000001'})
   await incoming('11','???',{phone:'5511000000001'})
   assert.match(sent.at(-1),/triagem/)
+  // Envio direto pelo acervo (contato somente WhatsApp) + upload de arquivo e áudio
+  const archPhone='5574999988888'
+  hooks.onHistory([{phone:archPhone,external:'wa-only-1',at:Date.now()-5000,direction:'in',text:'Oi antigo',name:'Contato Acervo'}])
+  await admin.post('archiveSend',{phone:archPhone,name:'Contato Acervo',text:'Retomando pelo acervo'})
+  assert.equal(sent.at(-1),'*Administrador:*\nRetomando pelo acervo')
+  const archChat=(await admin.state()).chats.find(x=>x.phone===archPhone)
+  assert.ok(archChat&&archChat.name==='Contato Acervo')
+  const origin=new URL(url).origin
+  const adminLogin=await fetch(url+'action',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action:'login',login:'admin',password})})
+  const adminCookie=adminLogin.headers.get('set-cookie').split(';')[0]
+  const pdfRes=await fetch(url+'send-media?chatId='+archChat.id,{method:'POST',headers:{cookie:adminCookie,origin,'content-type':'application/pdf','x-file-name':encodeURIComponent('certidao.pdf'),'x-caption':encodeURIComponent('Segue certidão')},body:Buffer.from('%PDF-1.4 teste')})
+  assert.equal(pdfRes.status,200)
+  assert.match(sent.at(-1),/^MEDIA:certidao\.pdf:application\/pdf:file:\*Administrador:\*\nSegue certidão$/)
+  const audioRes=await fetch(url+'send-media?phone='+archPhone,{method:'POST',headers:{cookie:adminCookie,origin,'content-type':'audio/ogg; codecs=opus','x-file-name':'voz.ogg','x-ptt':'1'},body:Buffer.from('OggS-fake')})
+  assert.equal(audioRes.status,200)
+  assert.match(sent.at(-1),/^MEDIA:voz\.ogg:audio\/ogg; codecs=opus:ptt:$/)
+  assert.match(sent.at(-2),/^\*Administrador:\*\nÁudio$/)
+  const audioState=await audioRes.json()
+  const mediaMsg=audioState.chats.find(x=>x.id===archChat.id).messages.find(m=>m.media?.name==='certidao.pdf')
+  assert.ok(mediaMsg&&!mediaMsg.canEdit&&mediaMsg.canDelete)
 })
 
 test('Migração e relógio único por usuário, expiração e queda',t=>{

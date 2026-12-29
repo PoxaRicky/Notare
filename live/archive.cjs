@@ -77,14 +77,30 @@ function createArchive(db) {
       })
     }
   }
-  function schedule(phone,id,loader,manual=false) {
+  function schedule(phone,id,loader,manual=false,at=0) {
     const key = phone+':'+id
     if (pending.has(key)) return pending.get(key)
-    if (queue.length >= (manual?1010:1000)) return Promise.resolve(false)
+    const ts = Number(at)||0
+    if (!manual && queue.length >= 1000) {
+      let oldestIdx = -1
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (!queue[i].manual) { oldestIdx = i; break }
+      }
+      if (oldestIdx === -1 || queue[oldestIdx].at >= ts) return Promise.resolve(false)
+      const [evicted] = queue.splice(oldestIdx, 1)
+      pending.delete(evicted.key)
+      evicted.resolve(false)
+    } else if (manual && queue.length >= 1010) {
+      return Promise.resolve(false)
+    }
     const promise = new Promise(resolve=>{
-      const job = {phone,id,loader,resolve,key}
+      const job = {phone,id,loader,resolve,key,manual,at:ts}
       if (manual) queue.unshift(job)
-      else queue.push(job)
+      else {
+        const idx = queue.findIndex(item => !item.manual && item.at < job.at)
+        if (idx === -1) queue.push(job)
+        else queue.splice(idx, 0, job)
+      }
     })
     pending.set(key,promise)
     pump()
@@ -115,10 +131,11 @@ function createArchive(db) {
         if (Buffer.isBuffer(row.reference) && kind!=='text') {
           const {id} = findRow.get(phone,direction,external)
           if (saveRef.run(id,row.reference).changes && row.download)
-            jobs.push([phone,id,row.download])
+            jobs.push([phone,id,row.download,false,at])
         }
       }
       db.exec('RELEASE wa_import')
+      jobs.sort((a,b)=>b[4]-a[4])
       for (const job of jobs) schedule(...job)
       return count
     } catch (err) {
@@ -171,8 +188,9 @@ function createArchive(db) {
     ORDER BY lastAt DESC,phone LIMIT ? OFFSET ?`)
   const available = db.prepare('SELECT name FROM wa_files WHERE id=? AND data IS NOT NULL')
   function list(q='',offset=0,limit=50,sector=null) {
-    const term = searchTerm(q), size=Math.min(50,Math.max(1,Number(limit)||50))
-    const rows = index.all(term,term,sector,sector,term,term,term,size+1,offset)
+    const term = searchTerm(q), digits = q.replace(/\D/g,''), size=Math.min(50,Math.max(1,Number(limit)||50))
+    const phoneTerm = digits.length >= 4 && /^[+()\d.\s-]+$/.test(q.trim()) ? digits : term
+    const rows = index.all(term,term,sector,sector,term,term,phoneTerm,size+1,offset)
     const contacts = rows.slice(0,size).map(({id,...c})=>{
       if (available.get(id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
       return c
