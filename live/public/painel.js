@@ -4,9 +4,29 @@ const date = at => new Date(at).toLocaleString('pt-BR',{dateStyle:'short',timeSt
 const roles = {triagem:'Triagem',notas:'Notas',protesto:'Protesto',admin:'Administração'}
 const sectors = {...roles}
 delete sectors.admin
-const tabs = {desk:'Atendimento',pedidos:'Pedidos',agenda:'Agenda',daje:'DAJE',protesto:'Protesto',ranking:'Ranking',relatorios:'Relatórios',shortcuts:'Atalhos',team:'Equipe',config:'Configurações',audit:'Auditoria'}
-const icons = ['◫','▥','▦','◇','§','🏆','▤','/','◎','⚙','≡']
-const services = {pedidos:'Pedidos',agenda:'Agenda',daje:'DAJE',protesto:'Protesto'}
+const tabs = {dashboard:'Início',desk:'Atendimento',ranking:'Ranking',profile:'Usuário',team:'Equipe',config:'Configurações',audit:'Auditoria'}
+const svgPaths = {
+  dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
+  desk:'<path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>',
+  ranking:'<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  profile:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  team:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  config:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  paperclip:'<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  mic:'<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>',
+  camera:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/>',
+  moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  copy:'<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  back:'<path d="m15 18-6-6 6-6"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  up:'<path d="m18 15-6-6-6 6"/>',
+  down:'<path d="m6 9 6 6 6-6"/>'
+}
+const iconSvg = (name, size = 18) => `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgPaths[name]||''}</svg>`
 const btn = (cmd,label,id='',cls='',extra='') => `<button type="button" class="${cls}" data-do="${cmd}" data-id="${esc(id)}" ${extra}>${label}</button>`
 const pressed = x => 'aria-pressed="'+x+'"'
 const empty = text => '<div class="empty">'+text+'</div>'
@@ -20,7 +40,8 @@ const hasArchiveContract = st => hasFlowContract(st) || !!st?.chats?.some(hasHis
 const hasRankingContract = st => Array.isArray(st?.ranking)
 const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
-let view='desk',filter='open',mode='send',alerts=false,renderVersion=0
+let view='dashboard',filter='open',mode='send',alerts=false,renderVersion=0
+let toolsMod=null,toolsModPromise=null
 let night=false
 try{night=localStorage.getItem('notare.theme')==='night'}catch{}
 document.documentElement.classList.toggle('night',night)
@@ -137,6 +158,40 @@ function avatarHtml(c,cls=''){
   const img=cached?.status==='ok'&&cached.url&&cached.until>Date.now()?`<img class="avatar-img" src="${esc(cached.url)}" alt="" loading="lazy">`:''
   return `<span class="avatar ${cls}" data-photo-chat="${esc(c.id)}" aria-hidden="true">${initials}${img}</span>`
 }
+function userInitials(name){
+  const parts=String(name||'').trim().split(/\s+/).filter(Boolean)
+  if(!parts.length)return '?'
+  if(parts.length===1)return parts[0].slice(0,2).toUpperCase()
+  return (parts[0][0]+parts[parts.length-1][0]).toUpperCase()
+}
+function safeAvatarUrl(url){
+  return typeof url==='string' && /^\/(?!\/)/.test(url)?url:''
+}
+function userAvatarHtml(u,cls=''){
+  const initials=esc(userInitials(u?.name||u?.login||'?'))
+  const src=safeAvatarUrl(u?.avatarUrl)
+  const img=src?`<img class="avatar-img user-avatar-img" src="${esc(src)}" alt="" loading="lazy">`:''
+  return `<span class="avatar user-avatar ${cls}" aria-hidden="true">${initials}${img}</span>`
+}
+async function uploadUserPhoto(file){
+  if(busy)throw Error('Aguarde a operação em andamento')
+  if(!file||!file.size)throw Error('Selecione uma imagem válida')
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Formato não suportado. Use JPEG, PNG ou WebP.')
+  if(file.size>2097152)throw Error('A foto deve ter no máximo 2 MiB.')
+  busy=true;version++
+  try{
+    const res=await fetch('/api/user-photo',{method:'POST',headers:{'Content-Type':file.type},body:file})
+    if(res.status===401)lock()
+    const data=await res.json()
+    if(!res.ok||data.error)throw Error(data.error||'Falha ao enviar foto de perfil')
+    receive(data)
+    if($('#query').value)dirty=true
+    return data
+  }finally{
+    busy=false
+    if(dirty&&state){dirty=false;refresh()}
+  }
+}
 function authorOf(m,c,imported=false){
   const snap=typeof m.authorName==='string'?m.authorName.trim():''
   const job=typeof m.authorJobTitle==='string'?m.authorJobTitle.trim():''
@@ -188,7 +243,7 @@ function renderComposerBars(){
     if(recorder&&recorder.scope==='main'){
       mainAttach.innerHTML=`<div class="rec-bar"><span class="rec-dot"></span><span>Gravando áudio…</span><span class="rec-time" id="rec-elapsed">${formatRecTime(Date.now()-recorder.startedAt)}</span>${btn('recSend','Enviar áudio','','primary')}${btn('recCancel','Cancelar')}</div>`
     }else if(pendingFile){
-      mainAttach.innerHTML=`<div class="attach-chip"><span>📎 ${esc(pendingFile.name)}${formatSize(pendingFile.size)}</span>${btn('clearAttach','Remover','main')}</div>`
+      mainAttach.innerHTML=`<div class="attach-chip"><span>${iconSvg('paperclip')} ${esc(pendingFile.name)}${formatSize(pendingFile.size)}</span>${btn('clearAttach','Remover','main')}</div>`
     }else mainAttach.innerHTML=''
   }
   const archAttach=$('#archive-attach')
@@ -196,7 +251,7 @@ function renderComposerBars(){
     if(recorder&&recorder.scope==='archive'){
       archAttach.innerHTML=`<div class="rec-bar"><span class="rec-dot"></span><span>Gravando áudio…</span><span class="rec-time" id="rec-elapsed">${formatRecTime(Date.now()-recorder.startedAt)}</span>${btn('recSend','Enviar áudio','','primary')}${btn('recCancel','Cancelar')}</div>`
     }else if(archivePendingFile){
-      archAttach.innerHTML=`<div class="attach-chip"><span>📎 ${esc(archivePendingFile.name)}${formatSize(archivePendingFile.size)}</span>${btn('clearAttach','Remover','archive')}</div>`
+      archAttach.innerHTML=`<div class="attach-chip"><span>${iconSvg('paperclip')} ${esc(archivePendingFile.name)}${formatSize(archivePendingFile.size)}</span>${btn('clearAttach','Remover','archive')}</div>`
     }else archAttach.innerHTML=''
   }
   const mainTa=$('#compose textarea')
@@ -207,14 +262,14 @@ function renderComposerBars(){
 async function startRecording(scope){
   if(recorder){stopRecording(true);return}
   if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined'){
-    notice('Gravação de áudio indisponível neste navegador. Você pode anexar um arquivo de áudio pelo botão 📎.')
+    notice('Gravação de áudio indisponível neste navegador. Você pode anexar um arquivo de áudio pelo botão de anexo.')
     return
   }
   let stream
   try{
     stream=await navigator.mediaDevices.getUserMedia({audio:true})
   }catch{
-    notice('Permissão de microfone negada ou indisponível. Você também pode enviar um arquivo de áudio pelo botão 📎.')
+    notice('Permissão de microfone negada ou indisponível. Você também pode enviar um arquivo de áudio pelo botão de anexo.')
     return
   }
   const preferred=['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm','audio/mp4']
@@ -334,8 +389,11 @@ function lock(){
   $('#query').value=''
   $('#credentials').reset()
   for(const q of ['header','footer','#list','#history','#page','#profile','nav','#connection','#filters']) $(q).replaceChildren()
+  delete $('nav').dataset.key
+  delete $('#profile').dataset.key
+  $('#page').classList.remove('tools-page','ranking-page')
   $('#queue .icon-btn')?.remove()
-  view='desk';filter='open';mode='send'
+  view='dashboard';filter='open';mode='send'
 }
 async function request(body,q){
   const res=await fetch(body?'/api/action':'/api/state'+(q?'?q='+encodeURIComponent(q):''),{
@@ -407,7 +465,7 @@ function receive(data,external=false){
       $('#page').replaceChildren()
     }
   }
-  const editing=external && state?.me.role===data.me.role && (!!$('#page .nt-editor form') || (view==='relatorios' && $('#page')?.contains(document.activeElement)))
+  const editing=external && state?.me.role===data.me.role && (view==='dashboard'||view==='ranking') && $('#page')?.contains(document.activeElement) && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)
   state=data
   if(!events){
     events=new EventSource('/api/events')
@@ -486,7 +544,7 @@ async function act(body){
       chatId=data.chats.find(c=>c.phone===body.phone)?.id
       mode='send';filter='open';results=null;$('#query').value=''
     }
-    if(body.action==='login')$('#credentials').reset()
+    if(body.action==='login'){$('#credentials').reset();view='dashboard'}
     receive(data)
     if($('#query').value) dirty=true
     return data
@@ -505,6 +563,13 @@ function openChat(id){
     if(historyModal && historyModal.chatId!==id)closeHistory()
   }
   chatId=id
+  if(id){
+    const target=state?.chats.find(c=>c.id===id)
+    if(target){
+      if(target.status==='closed'&&filter!=='closed')filter='closed'
+      else if(target.status==='open'&&filter==='closed')filter='open'
+    }
+  }
   navigate('desk')
 }
 function navigate(next){
@@ -519,20 +584,81 @@ function navigate(next){
   view=next
   render()
 }
+function deskPendingCount(st){
+  if(!Array.isArray(st?.chats))return 0
+  let count=0
+  for(const c of st.chats){
+    if(c.status!=='open')continue
+    if(!c.ownerId){count++;continue}
+    const msgs=(c.messages||[])
+      .filter(m=>m.direction==='in'||(m.direction==='out'&&m.userId&&!['failed','error','pending'].includes(m.status)))
+      .sort((a,b)=>(Number(a.at)||0)-(Number(b.at)||0))
+    if(msgs.at(-1)?.direction==='in')count++
+  }
+  return count
+}
+function applyToolsRender(mod){
+  const page=$('#page')
+  const scroller=page.querySelector('.nt-tools')||page
+  const prevScroll=scroller.scrollTop||0
+  const active=document.activeElement
+  const focusAttrs=['data-rank-page','data-rank-sort','data-dash-desk','data-dash-nav','data-dash-action','data-open-chat']
+  let focusKey=null
+  if(active&&page.contains(active)){
+    if(active.id)focusKey={type:'id',val:active.id}
+    else if(active.dataset?.do)focusKey={type:'do',cmd:active.dataset.do,id:active.dataset.id||''}
+    else{
+      const attr=focusAttrs.find(a=>active.hasAttribute(a))
+      if(attr)focusKey={type:'attr',attr,val:active.getAttribute(attr)||''}
+    }
+  }
+  mod.render(page,{
+    state,act,openChat,navigate,view,chatId,
+    openDesk:(nextFilter='open')=>{
+      filter=['open','waiting','mine','closed'].includes(nextFilter)?nextFilter:'open'
+      navigate('desk')
+    },
+    openNew:()=>{click('start').catch(e=>notice(e.message))},
+    openArchive:()=>openArchiveDialog(null)
+  })
+  const nextScroller=page.querySelector('.nt-tools')||page
+  if(prevScroll&&nextScroller)nextScroller.scrollTop=prevScroll
+  if(focusKey&&(!document.activeElement||document.activeElement===document.body)){
+    let target=null
+    if(focusKey.type==='id')target=page.querySelector('#'+CSS.escape(focusKey.val))
+    else if(focusKey.type==='attr')target=page.querySelector(`[${focusKey.attr}="${CSS.escape(focusKey.val)}"]`)
+    else if(focusKey.type==='do')target=page.querySelector(`[data-do="${CSS.escape(focusKey.cmd)}"][data-id="${CSS.escape(focusKey.id)}"]`)
+    if(target&&!target.disabled){try{target.focus({preventScroll:true})}catch{}}
+  }
+}
+function renderToolsPage(n){
+  if(toolsMod){
+    try{applyToolsRender(toolsMod)}
+    catch{notice('Falha ao carregar tela')}
+    return
+  }
+  toolsModPromise??=import('./tools/index.js').then(m=>(toolsMod=m)).catch(err=>{toolsModPromise=null;throw err})
+  toolsModPromise.then(mod=>{
+    if(n===renderVersion&&state&&(view==='dashboard'||view==='ranking'))applyToolsRender(mod)
+  }).catch(()=>{if(n===renderVersion)notice('Falha ao carregar tela')})
+}
 function render(editing=false){
   const n=++renderVersion
-  if(!admin() && ['audit','config'].includes(view))view='desk'
-  if(view==='ranking' && !hasRankingContract(state))view='desk'
+  if(!admin() && ['audit','config'].includes(view))view='dashboard'
+  if(view==='ranking' && !hasRankingContract(state))view='dashboard'
+  if(!(view in tabs))view='dashboard'
   const wa=state.wa
   $('#connection').className=wa.status
-  $('#connection').textContent='● '+({online:'WhatsApp online',offline:'Desconectado',connecting:'Conectando…'}[wa.status]||'Sem conexão')
-  const navHtml=Object.entries(tabs).map(([id,label],i)=>{
+  $('#connection').textContent={online:'WhatsApp online',offline:'Desconectado',connecting:'Conectando…'}[wa.status]||'Sem conexão'
+  const pending=deskPendingCount(state)
+  const navHtml=Object.entries(tabs).map(([id,label])=>{
     if(!admin() && ['audit','config'].includes(id))return ''
     if(id==='ranking' && !hasRankingContract(state))return ''
-    return btn('view','<i aria-hidden="true">'+icons[i]+'</i>'+label,id,'',pressed(id===view))
+    const badge=id==='desk'&&pending>0?`<span class="nav-count" aria-label="${pending} pendentes">${pending>99?'99+':pending}</span>`:''
+    return btn('view',`${iconSvg(id)}<span class="nav-label">${label}</span>${badge}`,id,'',pressed(id===view))
   }).join('')
   if($('nav').dataset.key!==navHtml){$('nav').innerHTML=navHtml;$('nav').dataset.key=navHtml}
-  const profHtml=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('theme',night?'☀️':'🌙','','icon-btn','aria-label="Alternar tema claro e escuro" title="Alternar tema claro e escuro"')}${btn('logout','Sair')}</div>`
+  const profHtml=`<div class="row profile-card-head">${userAvatarHtml(state.me,'avatar-sm')}<div class="summary"><strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small></div></div><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('theme',iconSvg(night?'sun':'moon'),'','icon-btn','aria-label="Alternar tema claro e escuro" title="Alternar tema claro e escuro"')}${btn('logout','Sair')}</div>`
   if($('#profile').dataset.key!==profHtml){$('#profile').innerHTML=profHtml;$('#profile').dataset.key=profHtml}
   const qHead=$('#queue>.row')
   if(qHead){
@@ -541,12 +667,12 @@ function render(editing=false){
       if(!eye){
         const startBtn=qHead.querySelector('[data-do="start"]')
         const tmp=document.createElement('div')
-        tmp.innerHTML=btn('archive','👁','','icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"')
+        tmp.innerHTML=btn('archive',iconSvg('eye'),'','icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"')
         qHead.insertBefore(tmp.firstElementChild,startBtn)
       }
     }else eye?.remove()
   }
-  const isTool=view in services || view==='relatorios' || view==='ranking'
+  const isTool=view==='dashboard' || view==='ranking'
   $('#desk').hidden=view!=='desk'
   $('#page').hidden=view==='desk'
   $('#page').classList.toggle('tools-page',isTool)
@@ -554,13 +680,7 @@ function render(editing=false){
   if(view==='desk'){queue();thread();return}
   if(isTool){
     if(editing)return
-    const prevScroll=$('#page .nt-tools')?.scrollTop||0
-    import('./tools/index.js').then(({render})=>{
-      if(n===renderVersion && state){
-        render($('#page'),{state,act,openChat,view,chatId,navigate})
-        if(prevScroll && $('#page .nt-tools'))$('#page .nt-tools').scrollTop=prevScroll
-      }
-    }).catch(()=>{if(n===renderVersion)notice('Falha ao carregar ferramenta')})
+    renderToolsPage(n)
   }else management()
 }
 function pendingBadge(c){
@@ -645,10 +765,10 @@ function thread(){
   const writable=editable(c)
   const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
   const pend=pendingBadge(c)
-  const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<button type="button" class="proto-chip" data-do="copyProtocol" data-id="${esc(c.id)}" title="Copiar protocolo de atendimento" aria-label="Copiar protocolo de atendimento ${esc(c.protocol.trim())}">Protocolo de atendimento: ${esc(c.protocol.trim())} ⧉</button>`:''
-  const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id)+btn('archive','👁',c.id,'icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"'):''
+  const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<button type="button" class="proto-chip" data-do="copyProtocol" data-id="${esc(c.id)}" title="Copiar protocolo de atendimento" aria-label="Copiar protocolo de atendimento ${esc(c.protocol.trim())}"><span>Protocolo de atendimento: ${esc(c.protocol.trim())}</span>${iconSvg('copy')}</button>`:''
+  const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id)+btn('archive',iconSvg('eye'),c.id,'icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"'):''
   const claimLabel=c.transferPending?(c.pendingOwnerId===state.me.id?'Aceitar transferência':'Assumir da fila'):'Assumir'
-  $('header').innerHTML=`<div class="row"><button id="back" data-do="back" aria-label="Voltar à fila">←</button>
+  $('header').innerHTML=`<div class="row"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
     ${avatarHtml(c)}
     <div class="summary"><strong>${esc(c.name)}</strong><small>${esc(c.phone)} · ${sectors[c.sector]} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
     ${histBtn}${btn('edit','Ficha')}</div><div class="wrap">
@@ -663,7 +783,7 @@ function thread(){
     const isAuto=m.direction==='out'&&!m.userId&&(!m.authorName||String(m.authorName).trim()==='Atendimento automático')
     const from=authorOf(m,c,false)
     const showMenu=c.status==='open'&&m.direction==='out'&&!m.deletedAt&&!!(m.canEdit||m.canDelete)
-    const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">⋯</summary><div class="msg-menu-list" role="menu">${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
+    const menuHtml=showMenu?`<details class="msg-menu"><summary aria-label="Ações da mensagem" title="Ações da mensagem">${iconSvg('more')}</summary><div class="msg-menu-list" role="menu">${m.canEdit?btn('editMsg','Editar texto',m.id,'','role="menuitem"'):''}${m.canDelete?btn('deleteMsg','Apagar para todos',m.id,'danger','role="menuitem"'):''}</div></details>`:''
     const isContact=m.kind==='contact'||m.kind==='vcard'||(m.media&&/vcard/i.test(String(m.media.mime||'')))
     const bodyHtml=m.deletedAt
       ? '<p class="msg-deleted">Mensagem apagada</p>'
@@ -695,15 +815,15 @@ function thread(){
       ? `<small class="compose-sign">Nota interna por <strong>${esc(identityOf(state.me.name,state.me.jobTitle))}</strong> · visível apenas à equipe</small>`
       : `<small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong></small>`
     foot.innerHTML=`<form id="compose" data-form="compose" data-mode="${mode}" class="${note?'private':''}">
-      <div id="suggest"></div><div id="compose-attach"></div>
+      <div id="compose-attach"></div>
       <input type="file" id="compose-file" hidden>
-      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, cole imagem ou digite / para atalhos'}"></textarea>
+      <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="2" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente ou cole uma imagem (Ctrl+V)…'}"></textarea>
       ${signHint}
-      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('quick','/ Atalhos')+btn('pickFile','📎','main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart','🎙','main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
+      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
     const ta=$('#compose textarea')
     const savedDraft=drafts.get(c.id+':'+mode)||''
     if(savedDraft)ta.value=savedDraft
-    ta.oninput=()=>{drafts.set(c.id+':'+mode,ta.value);suggest()}
+    ta.oninput=()=>{drafts.set(c.id+':'+mode,ta.value)}
     ta.onpaste=e=>{
       if(mode==='note')return
       const file=[...(e.clipboardData?.files||[])][0]
@@ -713,9 +833,7 @@ function thread(){
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
         e.preventDefault()
         if(busy)return
-        const options=$('#suggest').children
-        if(options.length)options[0].click()
-        else $('#compose').requestSubmit()
+        $('#compose').requestSubmit()
       }
     }
     const fInput=$('#compose-file')
@@ -738,13 +856,6 @@ function thread(){
     }
   }
   if(bottom)log.scrollTop=log.scrollHeight
-}
-function suggest(){
-  const cur=chat()
-  const ta=$('#compose textarea')
-  if(!cur||!ta)return
-  const value=ta.value
-  $('#suggest').innerHTML=value.startsWith('/')?state.shortcuts.filter(s=>s.sector===cur.sector && s.key.toLowerCase().replace(/^\//,'').startsWith(value.slice(1).toLowerCase())).map(s=>btn('insert','/'+esc(s.key.replace(/^\//,''))+' · '+esc(s.text.slice(0,70)),s.id)).join(''):''
 }
 const field=(label,key,value='',type='text',extra='required')=>`<label>${label}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`
 const area=(label,key,text,extra='',max=8192)=>`<label>${label}<textarea rows="4" maxlength="${max}" name="${key}" ${extra}>${esc(text)}</textarea></label>`
@@ -784,13 +895,18 @@ function updateUserSigPreview(){
   const sig=signatureOf({name:form.elements.name.value,jobTitle:form.elements.jobTitle?.value})
   out.textContent=sig||'(Informe o nome completo)'
 }
+function updateProfileSigPreview(){
+  const form=$('#profile-form')
+  const out=$('#profile-sig-preview')
+  if(!form||!out)return
+  const sig=signatureOf({name:form.elements.name.value,jobTitle:form.elements.jobTitle?.value})
+  out.textContent=sig||'(Informe o nome completo)'
+}
 function ficha(c){
-  const links=Object.entries(services).map(([id,label])=>btn('view',label+' · '+c.records.filter(r=>r.type===(id==='pedidos'?'pedido':id)).length,id)).join('')
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<div class="meta-row"><small>Protocolo de atendimento</small><div class="row"><strong class="mono">${esc(c.protocol.trim())}</strong>${btn('copyProtocol','Copiar',c.id,'ghost-sm')}</div></div>`:''
   const svc=typeof c.service==='string'&&c.service.trim()?`<div class="meta-row"><small>Serviço selecionado</small><span class="svc-pill">${esc(c.service.trim())}</span></div>`:''
   modal('edit','Ficha do cliente',`<div class="row">${avatarHtml(c,'avatar-lg')}<div class="summary"><strong>${esc(c.name||c.phone)}</strong><small>${esc(c.phone)}</small></div></div>
     ${proto}${svc}
-    <div class="wrap">${links}</div>
     ${field('Nome','name',c.name)}${field('CPF / CNPJ','cpf',c.cpf,'text','maxlength="32"')}
     ${field('Etiquetas separadas por vírgula','tags',c.tags.join(', '),'text','')}
     <small>Registre apenas os dados necessários. Confira a identidade antes de compartilhar documentos.</small>`,c.id,editable(c)?'Salvar':'')
@@ -899,7 +1015,7 @@ function openHistoryDialog(c){
   dialog.classList.add('wide')
   dialog.setAttribute('aria-describedby','history-disclaimer')
   dialog.innerHTML=`<section class="history-panel" aria-labelledby="title">
-    <div class="row"><h2 id="title">Histórico · ${esc(c.name||c.phone)}</h2>${btn('archive','👁 Acervo',c.id,'ghost-sm')}${btn('cancel','Fechar')}</div>
+    <div class="row"><h2 id="title">Histórico · ${esc(c.name||c.phone)}</h2>${btn('archive',`${iconSvg('eye')} Acervo`,c.id,'ghost-sm')}${btn('cancel','Fechar')}</div>
     <p id="history-disclaimer" class="callout warn">Exibe apenas o histórico disponibilizado pelo WhatsApp para este contato, além dos registros do sistema. Mensagens muito antigas, apagadas ou não sincronizadas podem não estar disponíveis.</p>
     <div class="wrap">
       ${btn('historyRequest','Solicitar ao WhatsApp',c.id,'primary')}
@@ -1145,7 +1261,7 @@ function renderArchiveFooter(sel,linkedChat){
       <input type="file" id="archive-file" hidden>
       <textarea aria-label="Mensagem no acervo" required maxlength="8192" rows="2" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
       <small class="compose-sign">Assinatura ao cliente: <strong>${esc(sig)}</strong>${linkedChat&&linkedChat.status==='closed'?' · reabrirá o atendimento':(!linkedChat?' · iniciará o atendimento':'')}</small>
-      <div class="row">${btn('pickFile','📎','archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart','🎙','archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
+      <div class="row">${btn('pickFile',iconSvg('paperclip'),'archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart',iconSvg('mic'),'archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
     </form>`
     const ta=$('#archive-compose textarea')
     ta.onpaste=e=>{
@@ -1195,7 +1311,7 @@ function renderArchiveDetail(scrollMode='keep'){
     head.dataset.phone=headKey
     head.innerHTML=`<div class="stack" style="gap:6px">
       <div class="row" style="flex-wrap:wrap">
-        ${btn('archiveBack','← Contatos','','archive-back ghost-sm')}
+        ${btn('archiveBack',`${iconSvg('back')} Contatos`,'','archive-back ghost-sm')}
         <div class="summary"><strong>${esc(sel.name||sel.phone)}</strong><small class="mono">${esc(sel.phone)}${linkedChat?' · No sistema':' · Somente WhatsApp'}</small></div>
         ${btn('archiveRequest','Solicitar ao WhatsApp',sel.phone,'primary ghost-sm')}
         ${btn('archiveReload','Recarregar',sel.phone,'ghost-sm')}
@@ -1259,7 +1375,7 @@ function renderArchiveDetail(scrollMode='keep'){
   }
   renderArchiveFooter(sel,linkedChat)
 }
-const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
+const actions={login:'Entrada',logout:'Saída',claim:'Assumiu',transfer:'Transferiu',close:'Encerrou',reopen:'Reabriu',send:'Enviou',sendMedia:'Enviou anexo/áudio',note:'Nota interna',edit:'Editou ficha',record:'Registro',shortcut:'Atalho',deleteShortcut:'Removeu atalho',settings:'Configurações',user:'Usuário',profile:'Atualizou perfil',removeAvatar:'Removeu foto de perfil',avatar:'Atualizou foto de perfil',connect:'Conexão',disconnect:'Desconexão',start:'Novo contato',away:'Resposta automática',history:'Histórico WhatsApp',flow:'Fluxo automático',welcome:'Boas-vindas',survey:'Pesquisa de avaliação',rating:'Avaliação',failed:'Falha no envio',editMessage:'Editou mensagem',deleteMessage:'Apagou mensagem',recoverMedia:'Recuperou mídia',archiveMedia:'Acessou mídia arquivada',greeting:'Saudação ao assumir',transferNotice:'Aviso de transferência'}
 function formatAuditAction(raw){
   if(actions[raw])return actions[raw]
   if(raw.startsWith('editMessage '))return raw.endsWith('failed')?'Falha ao editar mensagem':'Editou mensagem'
@@ -1273,8 +1389,8 @@ function serviceRowHtml(item,index,total){
     <input type="text" name="serviceLabel" required maxlength="100" value="${esc(item.label)}" placeholder="Ex.: Reconhecimento de firma" aria-label="Nome do serviço ${index+1}">
     <select name="serviceSector" aria-label="Setor do serviço ${index+1}">${options(sectors,sec)}</select>
     <div class="svc-actions">
-      ${btn('svcUp','↑',String(index),'',index===0?'disabled aria-label="Mover serviço para cima"':'aria-label="Mover serviço para cima"')}
-      ${btn('svcDown','↓',String(index),'',index===total-1?'disabled aria-label="Mover serviço para baixo"':'aria-label="Mover serviço para baixo"')}
+      ${btn('svcUp',iconSvg('up'),String(index),'',index===0?'disabled aria-label="Mover serviço para cima"':'aria-label="Mover serviço para cima"')}
+      ${btn('svcDown',iconSvg('down'),String(index),'',index===total-1?'disabled aria-label="Mover serviço para baixo"':'aria-label="Mover serviço para baixo"')}
       ${btn('svcDel','Remover',String(index),'','aria-label="Remover serviço"')}
     </div>
   </div>`
@@ -1315,10 +1431,10 @@ function updateFlowPreview(){
   if(wEl)wEl.textContent=welcomePreview
   if(cEl)cEl.textContent=claimPreview
 }
+const pageHead=(titleText,actionHtml='',eyebrow='NOTARE · GESTÃO')=>`<div class="page-head"><div class="page-head-title"><span class="eyebrow">${esc(eyebrow)}</span><h1>${esc(titleText)}</h1></div>${actionHtml?`<div class="page-head-actions">${actionHtml}</div>`:''}</div>`
 function management(){
   const {wa,settings:s}=state
   const page=$('#page')
-  const title='<h1>'+tabs[view]+'</h1>'
   if(view==='config'){
     if(!$('#settings')){
       const flowHtml=hasFlowContract(state)?`
@@ -1342,7 +1458,7 @@ function management(){
         </div>
         <button class="primary">Salvar automação</button>
       </form>`:''
-      page.innerHTML=`<div class="stack">${title}<div id="channel" class="cfg-card stack"></div>
+      page.innerHTML=`<div class="stack">${pageHead(tabs.config)}<div id="channel" class="cfg-card stack"></div>
       <form class="stack cfg-card" id="settings" data-form="settings">
       <h2>Fora do expediente</h2><small>Horário da Bahia. Ao ativar, o sistema responderá automaticamente fora do intervalo.</small>
       <div class="wrap">${field('Abertura','start',s.start,'time')}${field('Fechamento','end',s.end,'time')}</div>
@@ -1363,12 +1479,68 @@ function management(){
       <small>Conexão não oficial via Baileys. Há risco de desconexão ou bloqueio.</small>
       ${wa.status==='offline'?btn('connect','Conectar','','primary'):btn('disconnect','Desconectar')}`
   }
-  if(view==='team')page.innerHTML=`<div class="page-head">${title}${admin()?btn('user','+ Usuário','','primary'):''}</div>`+state.users.map(u=>{
+  if(view==='profile'){
+    const me=state.me
+    if(!$('#profile-form')){
+      page.innerHTML=`<div class="stack profile-page">${pageHead(tabs.profile,'','NOTARE · MEU PERFIL')}
+        <section id="profile-photo-card" class="cfg-card stack"></section>
+        <form id="profile-form" class="cfg-card stack" data-form="profile">
+          <h2>Meus dados</h2>
+          ${field('Nome completo','name',me.name,'text','required maxlength="120"')}
+          ${field('Função no tabelionato (opcional)','jobTitle',me.jobTitle??'','text','maxlength="120" placeholder="Ex.: Escrevente, Auxiliar de Protesto"')}
+          <div class="sig-preview"><small>Prévia da assinatura em negrito (aplicada pelo sistema no envio):</small><strong id="profile-sig-preview"></strong></div>
+          <div class="profile-pwd stack">
+            <div class="row"><h3>Alterar senha</h3><span class="tag-pill">Opcional</span></div>
+            <small>Preencha apenas se desejar trocar sua senha de acesso.</small>
+            <div class="profile-pwd-grid">
+              ${field('Senha atual','currentPassword','','password','autocomplete="current-password"')}
+              ${field('Nova senha','newPassword','','password','minlength="8" maxlength="256" autocomplete="new-password" placeholder="8 a 256 caracteres"')}
+            </div>
+          </div>
+          <div class="row"><button class="primary">Salvar perfil</button></div>
+        </form>
+      </div>`
+      const form=$('#profile-form')
+      form.elements.name.oninput=updateProfileSigPreview
+      form.elements.jobTitle.oninput=updateProfileSigPreview
+      updateProfileSigPreview()
+    }
+    const photoCard=$('#profile-photo-card')
+    if(photoCard){
+      const hasPhoto=!!safeAvatarUrl(me.avatarUrl)
+      const photoKey=me.name+'|'+(me.avatarUrl||'')
+      if(photoCard.dataset.key!==photoKey){
+        photoCard.dataset.key=photoKey
+        photoCard.innerHTML=`<h2>Foto de perfil</h2>
+          <div class="profile-photo-row">
+            ${userAvatarHtml(me,'avatar-xl')}
+            <div class="stack profile-photo-info">
+              <div class="wrap">
+                <input type="file" id="profile-photo-input" accept="image/jpeg,image/png,image/webp" hidden>
+                ${btn('pickAvatar',`${iconSvg('camera')} Alterar foto`,'','primary btn-ico')}
+                ${hasPhoto?btn('removeAvatar','Remover foto'):''}
+              </div>
+              <small>JPEG, PNG ou WebP até 2 MiB. Sua foto aparece no Ranking, no Início e na Equipe.</small>
+            </div>
+          </div>`
+        const inp=$('#profile-photo-input')
+        if(inp)inp.onchange=async()=>{
+          const file=inp.files?.[0]
+          inp.value=''
+          if(!file)return
+          try{
+            await uploadUserPhoto(file)
+            notice('Foto de perfil atualizada')
+          }catch(err){notice(err.message||'Falha ao enviar foto de perfil')}
+        }
+      }
+    }
+  }
+  if(view==='team')page.innerHTML=pageHead(tabs.team,admin()?btn('user','+ Usuário','','primary'):'')+state.users.map(u=>{
     const meta=[u.login,u.active?'Ativo':'Inativo',state.chats.filter(c=>c.status==='open'&&c.ownerId===u.id).length+' em atendimento'].filter(Boolean).join(' · ')
-    return `<div class="entry row"><div><strong>${esc(u.name)}</strong>${u.jobTitle?' · '+esc(u.jobTitle):''} <span class="tag-pill">${roles[u.role]}</span><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
+    return `<div class="entry row team-entry">${userAvatarHtml(u)}<div class="team-meta"><div class="team-name-line"><strong>${esc(u.name)}</strong>${u.jobTitle?`<span> · ${esc(u.jobTitle)}</span>`:''} <span class="tag-pill">${roles[u.role]}</span></div><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
   }).join('')
-  if(view==='shortcuts')page.innerHTML=`<div class="page-head">${title}${btn('shortcut','+ Atalho','','primary')}</div>`+(state.shortcuts.map(s=>`<div class="entry"><strong>/${esc(s.key.replace(/^\//,''))}</strong> · ${sectors[s.sector]}<p>${esc(s.text)}</p><div class="wrap">${btn('shortcut','Editar',s.id)}${btn('deleteShortcut','Excluir',s.id)}</div></div>`).join('')||empty('Nenhum atalho cadastrado para o seu setor.'))
-  if(view==='audit')page.innerHTML=`<div class="page-head">${title}</div>`+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
+  if(view==='audit')page.innerHTML=pageHead(tabs.audit)+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
 }
 function openQuickSearch(){
   if(!state)return
@@ -1404,6 +1576,7 @@ async function click(cmd,id,btnEl){
   switch(cmd){
     case 'cancel':return dialog.close()
     case 'menu':return $('#menu').setAttribute('aria-expanded',$('aside').classList.toggle('expanded'))
+    case 'quickSearch':return openQuickSearch()
     case 'view':return navigate(id)
     case 'chat':return openChat(id)
     case 'back':return openChat(null)
@@ -1419,6 +1592,15 @@ async function click(cmd,id,btnEl){
     case 'pickFile':{
       const el=id==='archive'?$('#archive-file'):$('#compose-file')
       el?.click()
+      return
+    }
+    case 'pickAvatar':{
+      $('#profile-photo-input')?.click()
+      return
+    }
+    case 'removeAvatar':{
+      await act({action:'removeAvatar'})
+      notice('Foto de perfil removida')
       return
     }
     case 'clearAttach':{
@@ -1668,16 +1850,6 @@ async function click(cmd,id,btnEl){
       mode=mode==='send'?'note':'send'
       thread();return $('#compose textarea')?.focus()
     }
-    case 'quick':case 'insert':{
-      const input=$('#compose textarea')
-      if(!input)return
-      if(cmd==='quick' && input.value && !confirm('Substituir rascunho por um atalho?'))return
-      const sc=cmd==='quick'?null:state.shortcuts.find(s=>s.id===id)
-      if(cmd==='insert'&&!sc)return
-      input.value=cmd==='quick'?'/':sc.text
-      if(chatId)drafts.set(chatId+':'+mode,input.value)
-      suggest();return input.focus()
-    }
     case 'start':return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
     case 'transfer':
       if(!c)return
@@ -1685,10 +1857,6 @@ async function click(cmd,id,btnEl){
       $('dialog select[name=sector]').onchange=owners
       return owners()
     case 'edit':return c&&ficha(c)
-    case 'shortcut':{
-      const s=state.shortcuts.find(t=>t.id===id)||{}
-      return modal(cmd,'Resposta rápida',select('Setor','sector',admin()?sectors:{[state.me.role]:roles[state.me.role]},s.sector)+field('Atalho sem /','key',s.key,'text','required maxlength="60"')+area('Resposta','text',s.text),id)
-    }
     case 'user':{
       const u=state.users.find(t=>t.id===id)||{}
       modal(cmd,'Usuário',
@@ -1706,11 +1874,14 @@ async function click(cmd,id,btnEl){
       return
     }
   }
-  const question={disconnect:'Desconectar o WhatsApp da equipe?',close:'Encerrar atendimento?',deleteShortcut:'Excluir este atalho?'}[cmd]
+  const question={disconnect:'Desconectar o WhatsApp da equipe?',close:'Encerrar atendimento?'}[cmd]
   if(question&&!confirm(question))return
   if(['claim','close','reopen'].includes(cmd)&&!c)return
   await act({action:cmd,...(id?{id}:['claim','close','reopen'].includes(cmd)?{chatId:c.id}:{})})
 }
+document.addEventListener('error',e=>{
+  if(e.target?.classList?.contains('user-avatar-img'))e.target.remove()
+},true)
 document.addEventListener('click',e=>{
   const speedBtn=e.target.closest('button[data-audio-speed]')
   if(speedBtn){
@@ -1750,7 +1921,7 @@ document.addEventListener('submit',async e=>{
       await uploadMedia({chatId,file,caption,ptt:false})
       pendingFile=null
       drafts.delete(chatId+':send')
-      if(form.isConnected){form.reset();suggest();$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
+      if(form.isConnected){form.reset();$('#history').scrollTop=$('#history').scrollHeight;form.elements.text.focus()}
       renderComposerBars()
       notice('Arquivo enviado')
     }catch(err){notice(err.message)}
@@ -1805,7 +1976,24 @@ document.addEventListener('submit',async e=>{
     }
     body={action,settings:payload}
   }
-  if(action==='shortcut')body={action,shortcut:{...values,key:values.key.trim().replace(/^\//,'')}}
+  if(action==='profile'){
+    const cleanName=String(values.name||'').trim()
+    const cleanJob=String(values.jobTitle||'').trim()
+    const curPwd=String(values.currentPassword||'')
+    const newPwd=String(values.newPassword||'')
+    if(!cleanName){notice('Informe seu nome completo.');return}
+    if(/[\r\n*]/.test(cleanName+cleanJob)){
+      notice('Nome completo e função não podem conter asterisco (*) ou quebras de linha.')
+      return
+    }
+    body={action:'profile',name:cleanName,jobTitle:cleanJob}
+    if(newPwd){
+      if(!curPwd){notice('Informe a senha atual para definir uma nova senha.');return}
+      if(newPwd.length<8||newPwd.length>256){notice('A nova senha deve ter entre 8 e 256 caracteres.');return}
+      body.currentPassword=curPwd
+      body.newPassword=newPwd
+    }
+  }
   if(action==='user'){
     const cleanName=String(values.name||'').trim()
     const cleanJob=String(values.jobTitle||'').trim()
@@ -1834,9 +2022,17 @@ document.addEventListener('submit',async e=>{
     if(action==='compose' && form.isConnected){
       drafts.delete(chatId+':'+mode)
       if(form.elements.text.value===values.text)form.reset()
-      suggest()
       $('#history').scrollTop=$('#history').scrollHeight
       form.elements.text.focus()
+    }else if(action==='profile'){
+      if(form.isConnected){
+        form.elements.name.value=state?.me?.name||''
+        form.elements.jobTitle.value=state?.me?.jobTitle||''
+        form.elements.currentPassword.value=''
+        form.elements.newPassword.value=''
+        updateProfileSigPreview()
+      }
+      notice(body.newPassword?'Perfil e senha atualizados':'Perfil atualizado')
     }else if(action==='editMessage'){
       notice('Solicitação de edição enviada ao WhatsApp')
     }else if(action!=='login')notice('Alterações salvas')

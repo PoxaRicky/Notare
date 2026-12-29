@@ -48,6 +48,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     CREATE TABLE IF NOT EXISTS shortcuts(id TEXT PRIMARY KEY,sector TEXT,key TEXT,text TEXT,UNIQUE(sector,key));
     CREATE TABLE IF NOT EXISTS audit(at INTEGER,userId TEXT,action TEXT,chatId TEXT);
     CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY,value TEXT);
+    CREATE TABLE IF NOT EXISTS user_photos(userId TEXT PRIMARY KEY,data BLOB NOT NULL,mime TEXT NOT NULL,updatedAt INTEGER NOT NULL);
   `)
   if(!all('PRAGMA table_info(chats)').some(col=>col.name==='closedAt')) db.exec('ALTER TABLE chats ADD COLUMN closedAt INTEGER')
   if(!get('SELECT 1 FROM users LIMIT 1')){
@@ -81,7 +82,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const sync=()=>flow.sync(streams,sessions)
   const settings=()=>({...defaults,...(JSON.parse(get('SELECT value FROM config WHERE id=1')?.value||'null') ||
     {awayEnabled:false,awayText:'',start:'08:00',end:'17:00'})})
-  const users=()=>all('SELECT id,name,jobTitle,login,role,active FROM users').map(u=>({...u,active:!!u.active}))
+  const users=()=>all('SELECT u.id,u.name,u.jobTitle,u.login,u.role,u.active,p.updatedAt avatarAt FROM users u LEFT JOIN user_photos p ON p.userId=u.id')
+    .map(({avatarAt,...u})=>({...u,active:!!u.active,avatarUrl:avatarAt?'/api/user-photo/'+u.id+'?v='+avatarAt:null}))
   const session=id=>{
     const s=sessions.get(id)
     if(s?.until>Date.now()) return users().find(u=>u.active && u.id===s.id)
@@ -403,6 +405,36 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       try{await task}finally{pending.delete(task)}
       return sid
     }
+    if(a==='removeAvatar'){
+      transaction(()=>{
+        run('DELETE FROM user_photos WHERE userId=?',u.id)
+        audit(u.id,'profile')
+      })
+      return sid
+    }
+    if(a==='profile'){
+      const name=str(b.name,120), jobTitle=str(b.jobTitle??'',120,true)
+      check(!/[\r\n*]/.test(name+jobTitle),'Nome e função não podem conter asterisco ou quebra de linha')
+      let newSalt=null, newDigest=null
+      if(b.newPassword){
+        const row=get('SELECT salt,hash FROM users WHERE id=? AND active=1',u.id)
+        check(row,401)
+        const cur=await hash(strRaw(b.currentPassword??''),row.salt)
+        check(timingSafeEqual(row.hash,cur),401,'Senha atual incorreta')
+        newSalt=uuid(); newDigest=await hash(password(b.newPassword),newSalt)
+        u=session(sid); check(u,401)
+      }
+      transaction(()=>{
+        if(newDigest){
+          run('UPDATE users SET name=?,jobTitle=?,salt=?,hash=? WHERE id=?',name,jobTitle,newSalt,newDigest,u.id)
+          for(const [key,s] of sessions)if(s.id===u.id&&key!==sid)sessions.delete(key)
+        }else{
+          run('UPDATE users SET name=?,jobTitle=? WHERE id=?',name,jobTitle,u.id)
+        }
+        audit(u.id,'profile')
+      })
+      return sid
+    }
     let salt,digest,reply
     if(a==='user'){
       permit(u.role==='admin')
@@ -526,6 +558,24 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       permit(req.headers['sec-fetch-site']!=='cross-site')
       const {pathname:p,searchParams}=new URL(req.url,expected)
       let sid=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName()+'='))?.split('=')[1]
+      if(req.method==='POST'&&p==='/api/user-photo'){
+        const u=session(sid)
+        check(u,401,'Sessão expirada')
+        const chunks=[]
+        let size=0
+        for await(const chunk of req){size+=chunk.length;check(size<=2097152,413,'Foto acima do limite de 2 MiB');chunks.push(chunk)}
+        check(size>=16,400,'Imagem inválida')
+        const buf=Buffer.concat(chunks)
+        const mime=buf[0]===0xff&&buf[1]===0xd8&&buf[2]===0xff?'image/jpeg'
+          :buf.subarray(0,8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))?'image/png'
+          :(buf.length>=12&&buf.toString('ascii',0,4)==='RIFF'&&buf.toString('ascii',8,12)==='WEBP'?'image/webp':null)
+        check(mime,400,'Use imagem JPEG, PNG ou WebP')
+        transaction(()=>{
+          run('INSERT OR REPLACE INTO user_photos(userId,data,mime,updatedAt) VALUES(?,?,?,?)',u.id,buf,mime,Date.now())
+          audit(u.id,'profile')
+        })
+        return json(200,state(session(sid)))
+      }
       if(req.method==='POST'&&p==='/api/send-media'){
         const u=session(sid)
         check(u,401,'Sessão expirada')
@@ -598,6 +648,14 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
           res.write('data: 1\n\n')
           return
         }
+        const avatarMatch=p.match(/^\/api\/user-photo\/([\da-f-]+)$/)
+        if(avatarMatch){
+          const row=get('SELECT data,mime FROM user_photos WHERE userId=?',avatarMatch[1])
+          check(row?.data,404)
+          res.setHeader('Cache-Control','private, no-store')
+          res.setHeader('Content-Type',row.mime)
+          return res.end(row.data)
+        }
         const match=p.match(/^\/api\/media\/([\da-f-]+)$/)
         check(match,404)
         const row=get('SELECT chatId FROM media WHERE id=?',match[1])
@@ -614,7 +672,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.ico':'image/x-icon'}
       const type=types[path.extname(file)]
       const visual=file.startsWith('/visual/')
-      check(type&&/^\/(?:[\w-]+\/)*[\w.-]+$/.test(file)&&(!visual||/\.(css|woff2)$/.test(file)),404)
+      check(type&&/^\/(?:[\w-]+\/)*[\w.-]+$/.test(file)&&(!visual||/\.(css|woff2|js)$/.test(file)),404)
       const filename=path.join(__dirname,visual?'..':'public',file)
       check(fs.existsSync(filename),404)
       res.setHeader('Content-Type',type)

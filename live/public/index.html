@@ -6,12 +6,13 @@
 <title>Notare · Atendimento</title>
 <link rel="stylesheet" href="/visual/atendimento.css">
 <link rel="stylesheet" href="./painel.css">
+<link rel="stylesheet" href="/visual/motion.css">
 <body>
 <section id="login" hidden>
 <form id="credentials" data-form="login" class="card stack">
 <div class="brand-lockup row"><strong class="brand-name">Notare</strong></div>
 <h1>Atendimento</h1>
-<span>Tabelionato de Notas e Protesto<br>Casa Nova · BA</span>
+<span>Tabelionato de Notas<br>Atendimento digital</span>
 <label>Usuário<input name="login" autocomplete="username" required></label>
 <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
 <button class="primary">Entrar</button>
@@ -21,7 +22,8 @@
 </section>
 <div id="shell" hidden>
 <aside class="card">
-<div class="row"><button id="menu" data-do="menu" aria-label="Menu" aria-expanded="false">☰</button><div class="brand-lockup row"><strong class="brand-name">Notare</strong></div><span id="connection" role="status"></span></div>
+<div class="row aside-head"><button id="menu" data-do="menu" aria-label="Menu" aria-expanded="false"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button><div class="brand-lockup row"><strong class="brand-name">Notare</strong></div><span id="connection" role="status"></span></div>
+<button type="button" id="quick-search-btn" class="quick-search-btn" data-do="quickSearch" aria-label="Busca rápida (Ctrl+K)"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Busca rápida</span><kbd>Ctrl+K</kbd></button>
 <nav></nav>
 <div id="profile"></div>
 </aside>
@@ -45,4 +47,5 @@
 <dialog aria-labelledby="title"></dialog>
 <div id="notice" role="alert" popover="manual"></div>
 <script type="module" src="./painel.js"></script>
+<script defer src="/visual/motion.js"></script>
 </body></html>

@@ -332,7 +332,7 @@ for(const mobile of [false,true])test('Assinatura, transferência pendente, edit
   // 1. Login admin e validar cadastro de usuário com Nome completo + Função separados do perfil + prévia assinatura em negrito
   await ui.wait("visible('#credentials')")
   await ui.run("fill('[name=login]','admin');fill('[name=password]','12345678');click('#credentials button')")
-  await ui.wait("visible('#queue')")
+  await ui.wait("visible('.nt-dash')")
 
   await ui.menu('team')
   await ui.wait("visible('[data-do=user]')")
@@ -486,6 +486,8 @@ for(const mobile of [false,true])test('Assinatura, transferência pendente, edit
   await ui.run("click('[data-do=logout]')")
   await ui.wait("visible('#credentials')")
   await ui.run("fill('[name=login]','ana');fill('[name=password]','12345678');click('#credentials button')")
+  await ui.wait("visible('.nt-dash')")
+  await ui.menu('desk')
   await ui.wait("visible('#queue')")
   assert.ok(await ui.run("el('#list [data-id=c1]').textContent.includes('Aceite pendente · para você')"))
   assert.ok(await ui.run("el('#list [data-id=c2]').textContent.includes('Transferida para a fila')"))

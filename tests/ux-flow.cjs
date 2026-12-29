@@ -19,7 +19,7 @@ const toolsSource=fs.readFileSync(path.join(publicDir,'tools','index.js'),'utf8'
 const png1x1=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 
 test('Unit: ranking público (ordenação, desempate, sem nota, HH:MM, compatibilidade e CSV seguro)',async()=>{
-  const mod=await import('data:text/javascript;base64,'+Buffer.from(toolsSource+'\nexport {csv,buildRanking,formatHours}').toString('base64'))
+  const mod=await import('data:text/javascript;base64,'+Buffer.from(toolsSource).toString('base64'))
   assert.equal(mod.formatHours(0),'00:00')
   assert.equal(mod.formatHours(5400000),'01:30')
   assert.equal(mod.formatHours(360300000),'100:05')
@@ -332,6 +332,8 @@ test('Compatibilidade com servidor antigo online (contrato ausente)',{timeout:60
 
   await ui.wait("visible('#credentials')")
   await ui.run("fill('[name=login]','admin');fill('[name=password]','12345678');click('#credentials button')")
+  await ui.wait("visible('.nt-dash')")
+  await ui.menu('desk')
   await ui.wait("visible('#queue')")
 
   // Sem contrato novo: sem serviço, sem histórico, sem foto (404 tratado uma única vez)
@@ -359,11 +361,9 @@ test('Compatibilidade com servidor antigo online (contrato ausente)',{timeout:60
   const setAction=mock.stats.actions.find(a=>a.action==='settings')
   assert.equal('flowEnabled' in setAction.settings,false)
 
-  // Relatórios sem tabela de ranking e sem aba Ranking em servidor antigo
+  // Sem aba Ranking em servidor antigo e módulos removidos ausentes
   assert.equal(await ui.run("!!el('[data-do=view][data-id=ranking]')"),false)
-  await ui.menu('relatorios')
-  await ui.wait("visible('.nt-tools table')")
-  assert.equal(await ui.run("!!el('.nt-ranking')"),false)
+  assert.equal(await ui.run("!!el('[data-id=pedidos],[data-id=agenda],[data-id=daje],[data-id=protesto],[data-id=relatorios],[data-id=shortcuts]')"),false)
 
   // SSE não refaz fetch de /api/photo após 404
   const hitsBefore=Object.values(mock.stats.photoHits).reduce((a,b)=>a+b,0)
@@ -381,9 +381,12 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   const ui=await openBrowserTab(base,mobile)
   t.after(async()=>{await ui.cleanup();await mock.close()})
 
-  // 1. Login admin
+  // 1. Login admin -> abre no Dashboard inicial (Início) e navega para Atendimento
   await ui.wait("visible('#credentials')")
   await ui.run("fill('[name=login]','admin');fill('[name=password]','12345678');click('#credentials button')")
+  await ui.wait("visible('.nt-dash')")
+  if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
+  await ui.menu('desk')
   await ui.wait("visible('#queue')")
 
   // 2. Fotos na fila (c1 com foto blob:, c2 204 fallback iniciais) + serviço na fila + proteção XSS
@@ -521,7 +524,7 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   assert.deepEqual(savedSettings.services[2],{label:'Dúvidas gerais',sector:'triagem'})
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
-  // 6. Aba Ranking pública (pódio 2-1-3, lista ranqueada, proteção XSS, CSV/PDF) + Relatórios
+  // 6. Aba Ranking pública (pódio 2-1-3, abas de ordenação, lista ranqueada, proteção XSS, CSV/PDF)
   await ui.menu('ranking')
   await ui.wait("visible('.nt-podium .nt-podium-slot.p1')")
   assert.equal(await ui.run("el('.nt-podium-slot.p1 .nt-podium-name').textContent"),'Ana Atual')
@@ -530,20 +533,8 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   assert.equal(await ui.run("!!el('.nt-rank-stage script')"),false)
   assert.equal(await ui.run("els('.nt-rank-row').length"),3)
   assert.ok(await ui.run("el('.nt-rank-row.is-me').textContent.includes('Você')"))
-  if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
-  await ui.menu('relatorios')
-  await ui.wait("visible('.nt-ranking table')")
-  const rankingRows=await ui.run("els('.nt-ranking tbody tr').map(tr=>[...tr.children].map(td=>td.textContent))")
-  assert.deepEqual(rankingRows,[
-    ['1','Ana Atual','4,80','6','14','05:30'],
-    ['2','=Admin <script>1</script>','4,80','4','8','02:00'],
-    ['—','Carlos','Sem nota','0','3','01:00']
-  ])
-  assert.equal(await ui.run("!!el('.nt-ranking script')"),false)
-  assert.ok(await ui.run("el('.nt-ranking .nt-note').textContent.includes('não representa avaliação de produtividade')"))
-
-  // Testar CSV e Imprimir / PDF
+  // Testar CSV e Imprimir / PDF direto no Ranking
   await ui.run(`(()=>{
     window.__csvDone=null
     let printed=false,blob=null
@@ -552,9 +543,8 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
     URL.createObjectURL=b=>{blob=b;return 'blob:csv-mock'}
     const origClick=HTMLAnchorElement.prototype.click
     HTMLAnchorElement.prototype.click=()=>{}
-    const btns=els('.nt-tools header button')
-    btns[0].click()
-    btns[1].click()
+    el('[data-rank-export="csv"]').click()
+    el('[data-rank-export="print"]').click()
     URL.createObjectURL=orig
     HTMLAnchorElement.prototype.click=origClick
     if(blob)blob.text().then(text=>{window.__csvDone={printed,text}})
@@ -563,23 +553,27 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   await ui.wait("window.__csvDone!==null")
   const csvCheck=await ui.run("window.__csvDone")
   assert.equal(csvCheck.printed,true)
-  assert.ok(csvCheck.text.includes('Ranking de atendimento'))
+  assert.ok(csvCheck.text.includes('Ranking'))
   assert.ok(csvCheck.text.includes('"\'=Admin <script>1</script>"'))
   assert.ok(csvCheck.text.includes('05:30'))
   assert.ok(csvCheck.text.includes('não representa avaliação de produtividade'))
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
-  // 7. Logout limpa sessão/cache; não-admin não vê Config/Audit mas visualiza Ranking público com pódio
+  // 7. Logout limpa sessão/cache; não-admin não vê Config/Audit mas visualiza Dashboard, Usuário e Ranking público com pódio
   if(mobile)await ui.run("click('[data-do=menu]')")
   await ui.run("click('[data-do=logout]')")
   await ui.wait("visible('#credentials')")
   assert.equal(await ui.run("document.body.textContent.includes('Maria Cliente')"),false)
   const hitsAfterLogout=mock.stats.photoHits.c1||0
   await ui.run("fill('[name=login]','ana');fill('[name=password]','12345678');click('#credentials button')")
+  await ui.wait("visible('.nt-dash')")
+  await ui.menu('desk')
   await ui.wait("visible('#queue')")
   await ui.wait("!!el('#list [data-id=c1] .avatar-img')")
   assert.ok((mock.stats.photoHits.c1||0)>hitsAfterLogout,'Foto deve recarregar após logout/novo login')
   assert.equal(await ui.run("!!el('[data-id=config],[data-id=audit]')"),false)
+  await ui.menu('profile')
+  await ui.wait("visible('form[data-form=profile]')")
   await ui.menu('ranking')
   await ui.wait("visible('.nt-podium .nt-podium-slot.p1')")
   assert.equal(await ui.run("el('.nt-podium-slot.p1 .nt-podium-name').textContent"),'Ana Atual')

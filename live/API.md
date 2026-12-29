@@ -42,7 +42,11 @@ No fechamento com fluxo ativo e canal online, o cliente recebe o protocolo e pod
 
 As mensagens locais guardam authorName no momento do registro. Para mensagens anteriores à migração, usa-se o nome disponível na migração. O canal recebe a identificação em negrito na primeira linha, por exemplo `*Henrique Campos - Escrevente autorizado:*`, seguida de quebra de linha e texto. A função jobTitle é independente de role e login. Contas antigas sem função usam somente o nome. O campo authorJobTitle preserva a função da saída humana. O painel recebe o texto sem esse prefixo. Mensagens automáticas têm authorName igual a Atendimento automático e userId nulo. Somente saídas com userId indicam resposta humana para o SLA. Notas internas nunca são enviadas.
 
-Todos os usuários autenticados recebem ranking com {userId,name,jobTitle,role,active,loggedMs,finished,ratingCount,ratingAvg}. A média fica nula sem avaliação. Os totais acumulam ciclos encerrados mesmo com o fluxo desligado. loggedMs mede presença com SSE ativo por usuário, compartilhada entre abas e sessões. Logout, expiração e fechamento da última conexão interrompem a contagem. O servidor registra intervalos a cada ping de 25 segundos e nas mudanças de presença. Uma interrupção abrupta pode perder o último intervalo. O tempo offline entre reinícios não é contabilizado.
+Todos os usuários autenticados recebem ranking com {userId,name,jobTitle,role,active,avatarUrl,loggedMs,finished,ratingCount,ratingAvg}. A média fica nula sem avaliação. Os totais acumulam ciclos encerrados mesmo com o fluxo desligado. loggedMs mede presença com SSE ativo por usuário, compartilhada entre abas e sessões. Logout, expiração e fechamento da última conexão interrompem a contagem. O servidor registra intervalos a cada ping de 25 segundos e nas mudanças de presença. Uma interrupção abrupta pode perder o último intervalo. O tempo offline entre reinícios não é contabilizado.
+
+## Perfil do usuário e foto
+
+Qualquer usuário autenticado pode editar seus próprios dados com a ação profile(name,jobTitle,currentPassword opcional,newPassword opcional) e remover sua foto com removeAvatar(). POST /api/user-photo recebe imagem binária JPEG, PNG ou WebP até 2 MiB (validada por assinatura de bytes) e retorna o estado atualizado. GET /api/user-photo/:id entrega a foto autenticada com Cache-Control private, no-store. O campo avatarUrl é sincronizado em me, users e ranking.
 
 ## Histórico e foto
 

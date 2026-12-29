@@ -111,14 +111,19 @@ function createFlow({db,get,all,run}){
     for(const [uid,until] of active)clocks.set(uid,{start:now,until})
   }
   const userCols=new Set(all('PRAGMA table_info(users)').map(c=>c.name))
+  const hasPhotos=!!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_photos'")
   const jobExpr=userCols.has('jobTitle')?"coalesce(u.jobTitle,'')":`''`
   const roleExpr=userCols.has('role')?"coalesce(u.role,'')":`''`
   const activeExpr=userCols.has('active')?'coalesce(u.active,1)':'1'
-  const ranking=()=>all(`SELECT u.id userId,u.name,${jobExpr} jobTitle,${roleExpr} role,${activeExpr} active,coalesce(p.loggedMs,0) loggedMs,
+  const photoJoin=hasPhotos?'LEFT JOIN user_photos up ON up.userId=u.id':''
+  const photoExpr=hasPhotos?'up.updatedAt avatarAt':'NULL avatarAt'
+  const ranking=()=>all(`SELECT u.id userId,u.name,${jobExpr} jobTitle,${roleExpr} role,${activeExpr} active,${photoExpr},coalesce(p.loggedMs,0) loggedMs,
     count(c.id) finished,count(c.rating) ratingCount,avg(c.rating) ratingAvg
-    FROM users u LEFT JOIN presence p ON p.userId=u.id
+    FROM users u LEFT JOIN presence p ON p.userId=u.id ${photoJoin}
     LEFT JOIN cycles c ON c.ownerId=u.id AND c.closedAt IS NOT NULL
-    GROUP BY u.id ORDER BY finished DESC,ratingAvg DESC,u.name`).map(r=>({...r,active:!!r.active}))
+    GROUP BY u.id ORDER BY finished DESC,ratingAvg DESC,u.name`).map(({avatarAt,...r})=>({
+      ...r,active:!!r.active,avatarUrl:avatarAt?'/api/user-photo/'+r.userId+'?v='+avatarAt:null
+    }))
   return {begin,describe,survey,incoming,claim,close,sync,ranking}
 }
 module.exports={createFlow,defaults,validate}
