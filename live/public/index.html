@@ -1,0 +1,48 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Notare · Atendimento</title>
+<link rel="stylesheet" href="/visual/atendimento.css">
+<link rel="stylesheet" href="./painel.css">
+<body>
+<section id="login" hidden>
+<form id="credentials" data-form="login" class="card stack">
+<div class="brand-lockup row"><strong class="brand-name">Notare</strong></div>
+<h1>Atendimento</h1>
+<span>Tabelionato de Notas e Protesto<br>Casa Nova · BA</span>
+<label>Usuário<input name="login" autocomplete="username" required></label>
+<label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+<button class="primary">Entrar</button>
+<small>Uso restrito à equipe. Proteja os dados dos clientes e encerre sua sessão ao sair.</small>
+<small>Henrique (@PoxaRicky) · MIT<br>Visual e QR inspirados em ZapFlow OS e Pega Oferta de Matheus Mongarde · estilo-mongarde<br>Plus Jakarta Sans · IBM Plex Mono</small>
+</form>
+</section>
+<div id="shell" hidden>
+<aside class="card">
+<div class="row"><button id="menu" data-do="menu" aria-label="Menu" aria-expanded="false">☰</button><div class="brand-lockup row"><strong class="brand-name">Notare</strong></div><span id="connection" role="status"></span></div>
+<nav></nav>
+<div id="profile"></div>
+</aside>
+<main>
+<section id="desk">
+<section class="card stack" id="queue">
+<div class="row"><h1>Atendimento</h1><button data-do="start" class="primary">+ Novo</button></div>
+<input type="search" id="query" placeholder="Nome, telefone, CPF, protocolo, texto…" aria-label="Buscar conversas">
+<div class="row" id="filters"></div>
+<div id="list"></div>
+</section>
+<section class="card" id="thread">
+<header></header>
+<div id="history" role="log" aria-label="Histórico"></div>
+<footer></footer>
+</section>
+</section>
+<section class="card" id="page" hidden></section>
+</main>
+</div>
+<dialog aria-labelledby="title"></dialog>
+<div id="notice" role="alert" popover="manual"></div>
+<script type="module" src="./painel.js"></script>
+</body></html>

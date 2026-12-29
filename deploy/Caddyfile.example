@@ -1,0 +1,50 @@
+# Exemplo de Caddyfile para publicar o Notare com HTTPS/TLS
+# Copie para /etc/caddy/Caddyfile (ou /etc/caddy/conf.d/notare.caddy)
+# e substitua o dominio abaixo pelo mesmo valor de NOTARE_ORIGIN (sem https://).
+#
+# Para rede interna do tabelionato com acesso externo apenas via VPN:
+#   - Use um nome interno resolvido pelo DNS da rede/VPN e adicione `tls internal`
+#     (ou certificado proprio da CA interna).
+
+atendimento.exemplo.org.br {
+	# Compressao apenas para respostas estaticas/JSON (SSE nao e comprimido)
+	encode zstd gzip
+
+	# Cabecalhos adicionais de seguranca
+	# (Content-Security-Policy, X-Content-Type-Options e Cache-Control ja sao enviados por live/server.cjs)
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Limite defensivo de corpo HTTP (live/server.cjs limita POST JSON a 128 KiB)
+	request_body {
+		max_size 256KB
+	}
+
+	# Proxy para o servidor Node.js em loopback (127.0.0.1:8787)
+	# O Caddy preserva Host e Origin para validacao estrita do Notare.
+	# flush_interval -1 evita bufferizacao no stream SSE (/api/events).
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
+
+	# Rotacao de logs de acesso sem registrar cookies, autorizacao ou query string (?q=CPF/nome)
+	log {
+		output file /var/log/caddy/notare-access.log {
+			roll_size 10mb
+			roll_keep 14
+			roll_keep_for 336h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				resp_headers>Set-Cookie delete
+                                request>uri delete
+			}
+		}
+	}
+}

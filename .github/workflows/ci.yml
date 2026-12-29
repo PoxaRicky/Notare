@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Testes (Node.js 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout do repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verificar versao do Node.js
+        run: node -v
+
+      - name: Instalar dependencias sem scripts
+        run: npm ci --ignore-scripts
+
+      - name: Executar suite principal de testes
+        run: npm test
+
+      - name: Executar testes de backup e restauracao
+        run: node --test tests/backup.cjs

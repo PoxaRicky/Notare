@@ -1,0 +1,50 @@
+'use strict'
+const {createServer}=require('./server.cjs')
+const {createInterface}=require('node:readline/promises')
+const {Writable}=require('node:stream')
+
+async function start(){
+  let server
+  try {server=createServer()} catch(error){
+    if(!process.stdin.isTTY || !error.message.includes('Defina NOTARE_ADMIN_PASSWORD')) throw error
+    const output=new Writable({write(chunk,encoding,done){done()}})
+    const input=createInterface({input:process.stdin,output,terminal:true,historySize:0})
+    input.on('SIGINT',()=>process.exit(1))
+    try {
+      process.stdout.write('Primeiro acesso admin. Crie uma senha de 12 a 256 caracteres (oculta): ')
+      const adminPassword=await input.question('')
+      process.stdout.write('\nConfirme a senha: ')
+      if(await input.question('')!==adminPassword || adminPassword.length<12 || adminPassword.length>256)
+        throw Error('Verifique o tamanho e a confirmação da senha.')
+      server=createServer({adminPassword})
+    } finally {
+      input.close()
+      process.stdin.setRawMode(false)
+      process.stdin.pause()
+      console.log()
+    }
+  }
+  delete process.env.NOTARE_ADMIN_PASSWORD
+  server.listen(8787,'127.0.0.1',()=>console.log('Notare · '+(process.env.NOTARE_ORIGIN||'http://127.0.0.1:8787')))
+  let closing=false
+  function stop(){
+    if(closing)return
+    closing=true
+    if(process.stdin.isTTY){
+      process.stdin.setRawMode(false)
+      process.stdin.pause()
+    }
+    server.shutdown().then(()=>console.log('Servidor encerrado.'))
+  }
+  if(process.stdin.isTTY){
+    console.log('Pressione Q ou Ctrl+C para encerrar.')
+    process.stdin.setRawMode(true)
+    process.stdin.on('data',key=>{
+      if(['q','Q','\x03'].includes(key.toString()))stop()
+    })
+    process.stdin.resume()
+  }
+  process.on('SIGINT',stop)
+  process.on('SIGTERM',stop)
+}
+start().catch(error=>{console.error(error.message);process.exitCode=1})

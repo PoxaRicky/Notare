@@ -2,9 +2,22 @@
 
 Sistema de atendimento e controle de fluxo de conversas para o **Tabelionato de Notas e Protesto de Casa Nova – BA**, com interface simplificada (modos claro e escuro) e módulo local de conexão com WhatsApp por QR Code.
 
-> **Aviso importante:** A interface principal (`index.html`) é um ambiente de demonstração e treinamento com dados fictícios no navegador. O teste real de WhatsApp roda em uma caixa local separada (`whatsapp/qr-server.cjs`), isolada da demonstração.
+## Atendimento multiusuário · piloto
 
-## O que está incluído
+Use Node.js 22.23 ou mais recente. No Windows abra **Iniciar-Atendimento.cmd**. Pelo terminal execute:
+
+```bash
+npm ci --ignore-scripts
+npm run live
+```
+
+No primeiro acesso crie uma senha longa no terminal e confirme. Abra [o painel local](http://127.0.0.1:8787) e entre como **admin**. O servidor entrega `live/public/index.html`. Crie contas individuais e valide permissões antes de vincular o WhatsApp. O QR conecta uma conta de verdade e aceita múltiplos contatos. Use um número exclusivo de teste e mensagens fictícias.
+
+As estações devem acessar o mesmo servidor. O SQLite e a sessão ficam por padrão em `~/.notare`. Clonar o Git não transfere esses dados. Veja [API e operação](live/API.md), [implantação e backups](deploy/README.md) e [roteiro de homologação](HOMOLOGACAO.md).
+
+O arquivo `index.html` na raiz é apenas para treinamento. O comando `npm start` continua reservado à caixa antiga de um único telefone. Nenhum dos dois importa dados para o painel multiusuário.
+
+## Treinamento e caixas de teste separadas
 
 - **Caixa de atendimento (`index.html`)** — fila **Abertos / Meus / Na fila**, ficha sob demanda, notas internas, transferências, equipe, supervisão, administração, pedidos (Kanban), triagem, agenda, consultas, créditos e política de privacidade.
 - **Guia de treinamento (`tutorial.html`)** — manual interativo em 14 seções com exercício prático.
@@ -57,7 +70,8 @@ npm test
 npm run test:ui
 ```
 
-- `npm test` executa os testes de armazenamento (`tests/store.test.cjs`), Cloud API (`tests/whatsapp.cjs`) e conexão por QR (`tests/qr.cjs`).
+- `npm test` cobre armazenamento, Cloud API, QR, canal multicontato, API SQLite e relatórios. O teste de navegador dos relatórios depende de Chrome ou Edge.
+- `node --test tests/backup.cjs` valida a rotina de backup. A suíte de interface também exercita o painel multiusuário com canal simulado.
 - `npm run test:ui` executa os fluxos completos no navegador (`tests/fluxos.cjs`), auditoria responsiva e de acessibilidade (`tests/mobile.cjs`) e testes de interface da caixa local (`tests/caixa.cjs`).
 
 ## Autor, créditos e licenças

@@ -1,0 +1,45 @@
+[Unit]
+Description=Notare - Servidor de atendimento WhatsApp
+Documentation=https://github.com/PoxaRicky/Notare
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=notare
+Group=notare
+WorkingDirectory=/opt/notare
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/notare/notare.env
+ExecStart=/usr/bin/node /opt/notare/live/server.cjs
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+
+# Logs gerenciados pelo systemd-journald (ver deploy/journald-notare.conf.example)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=notare
+
+# Endurecimento de seguranca do servico
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/notare
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+﻿# API local de atendimento
+
+Execute com Node 22.23 e npm run live. Acesse http://127.0.0.1:8787 pelo endereço exato. No primeiro início defina NOTARE_ADMIN_PASSWORD (8 a 256 caracteres, escolha uma senha longa e exclusiva). O login inicial é admin. Remova a variável após o cadastro. Ela não redefine a senha de um banco existente. Senhas usam scrypt com sal individual.
+
+Use uma única instância por NOTARE_HOME. O padrão é .notare na pasta pessoal. Mantenha esse diretório fora do repositório e restrinja as permissões ao usuário do serviço. O arquivo notare.sqlite usa WAL e contém dados pessoais, histórico e anexos sem criptografia própria. A pasta session contém credenciais exclusivas do canal. Proteja também os backups. O administrador aciona connect após iniciar o serviço. Encerrar o servidor preserva a sessão do canal. disconnect solicita desvinculação.
+
+Para proxy reverso local configure NOTARE_ORIGIN com a origem pública HTTPS exata, por exemplo https://atendimento.example.org sem barra final. Preserve Host e Origin e desative o buffering de SSE. A aplicação escuta somente no loopback e ignora X-Forwarded-*. O cookie de oito horas é HttpOnly, SameSite=Strict e Secure com origem HTTPS. Reiniciar o servidor invalida sessões web.
+
+## Protocolo
+
+- GET /api/state requer sessão. O JSON contém me, users, chats, shortcuts, settings, wa e audit. Cada conversa inclui messages e records. IDs são strings. Datas são milissegundos Unix. A consulta opcional q filtra conversas por nome, telefone, CPF/CNPJ, protocolo, etiquetas, texto, notas ou registros. A busca ignora caixa e acentos.
+- GET /api/events requer sessão. Cada evento message indica que o cliente deve consultar o estado novamente. Há um evento inicial e comentários de manutenção.
+- GET /api/media/:id verifica o setor atual da conversa. Imagens JPEG, PNG, GIF e WebP, PDF e alguns áudios podem abrir no navegador. Outros tipos são enviados como download. O limite por BLOB recebido é 10 MiB.
+- POST /api/action exige Origin correspondente e application/json até 128 KiB com action e os campos abaixo no mesmo objeto. Retorna o estado completo permitido após a ação. logout retorna me nulo e listas vazias. Erros têm um campo error textual. 401 indica sessão ou credenciais inválidas, 403 acesso negado, 409 conflito e 429 limite de tentativas.
+
+## Ações e permissões
+
+- login(login,password) aceita login sem distinção entre maiúsculas e minúsculas. logout() invalida a sessão.
+- Somente admin pode executar user(id opcional,name,login,password,role,active), connect(), disconnect() e settings(settings). A senha é obrigatória na criação e opcional na edição. Os papéis são admin, triagem, notas e protesto. Alterar usuário revoga as outras sessões dele. Desativação ou mudança de papel devolve seus atendimentos abertos à fila. O administrador não pode desativar ou rebaixar a própria conta.
+- Admin vê todos os setores, o QR e as últimas 500 entradas de auditoria. A trilha completa fica no banco. Demais usuários veem conversas, documentos e atalhos do próprio setor e o diretório da equipe sem os logins alheios.
+- start(phone,name) abre contato único com telefone internacional de 7 a 15 dígitos, atribuído ao autor no setor dele (triagem para admin). Não envia texto. Entradas de novos contatos vão à fila de triagem. O histórico é único por telefone.
+- claim(chatId) exige conversa aberta e livre no setor visível. A atualização condicional sob transação imediata permite um único vencedor. reopen(chatId) devolve uma conversa encerrada à fila do último setor. Uma nova mensagem recebida também reabre. Ambas limpam closedAt.
+- Apenas responsável ou admin, em conversa aberta, podem usar transfer(chatId,sector,ownerId), close(chatId), send(chatId,text), note(chatId,text), edit(chatId,name,cpf,protocol,tags) e record(chatId,record). Transferência exige destinatário ativo do setor ou admin, ou null para fila. A nota de transferência acompanha o histórico. close grava closedAt e libera o responsável. tags é uma lista de textos. Notas são internas. Um envio failed ou pending após interrupção pode ter chegado ao destino. Confira antes de repetir.
+- record contém type (pedido, agenda, daje ou protesto), title, detail, dueAt (data ou null), status e id somente na edição. shortcut(shortcut) recebe sector, key, text e id somente na edição. deleteShortcut(id) remove o atalho. A equipe pode gerir atalhos do próprio setor.
+- settings contém awayEnabled booleano, awayText e horas start e end em HH:mm, início anterior ao fim, horário da Bahia, todos os dias. A automação começa desligada. Quando habilitada, responde fora do intervalo de expediente, com o canal online e mensagem recebida a até cinco minutos da hora atual. Há no máximo uma tentativa por contato a cada 12 horas, inclusive após falha. Não há disparo retroativo.
+
+A resposta de estado carrega o histórico visível inteiro sem bytes dos anexos. Avalie volume e retenção antes de uso institucional. Rode node --test tests/live-api.cjs para testar localmente sem conectar um telefone.

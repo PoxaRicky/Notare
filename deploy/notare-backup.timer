@@ -1,0 +1,11 @@
+[Unit]
+Description=Agendamento diario do backup consistente do Notare
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=notare-backup.service
+
+[Install]
+WantedBy=timers.target

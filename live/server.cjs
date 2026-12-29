@@ -1,0 +1,386 @@
+﻿'use strict'
+const http = require('node:http')
+const fs = require('node:fs')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+const { randomUUID: uuid, scrypt, scryptSync, timingSafeEqual } = require('node:crypto')
+const derive = require('node:util').promisify(scrypt)
+const sectors = ['triagem','notas','protesto']
+const options = { N:32768, r:8, p:3, maxmem:64*1024**2 }
+function check(ok, status=400, message='Dados inválidos') {
+  if (!ok) throw Object.assign(new Error(message), {codeHTTP:status})
+}
+function str(value, max=120, optional=false) {
+  check(typeof value==='string' && value.length<=max && (optional || value.trim()))
+  return value.trim()
+}
+function phoneOf(value) {
+  const phone=str(value,30).replace(/[+(). -]/g,'')
+  check(/^[1-9]\d{6,14}$/.test(phone))
+  return phone
+}
+function password(value) {
+  check(typeof value==='string' && value.trim().length>=8 && value.length<=256,400,'Senha de 8 a 256 caracteres')
+  return value
+}
+function createServer({home=process.env.NOTARE_HOME || path.join(require('node:os').homedir(),'.notare'),
+  origin=process.env.NOTARE_ORIGIN, adminPassword=process.env.NOTARE_ADMIN_PASSWORD,
+  createChannel=require('./channel.cjs').createChannel}={}) {
+  if(origin) check(new URL(origin).origin===origin && origin.startsWith('https://'),400,'NOTARE_ORIGIN deve ser uma origem HTTPS')
+  home=path.resolve(home)
+  fs.mkdirSync(home,{recursive:true,mode:0o700})
+  home=fs.realpathSync(home)
+  const rel=path.relative(fs.realpathSync(path.join(__dirname,'..')),home)
+  check(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep),400,'NOTARE_HOME deve ficar fora do repositório')
+  const db=new DatabaseSync(path.join(home,'notare.sqlite'))
+  const get=(sql,...args)=>db.prepare(sql).get(...args)
+  const all=(sql,...args)=>db.prepare(sql).all(...args)
+  const run=(sql,...args)=>db.prepare(sql).run(...args)
+  db.exec(`
+    PRAGMA busy_timeout=5000;
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,login TEXT UNIQUE,role TEXT,active INTEGER,salt TEXT,hash BLOB);
+    CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,phone TEXT UNIQUE,name TEXT,sector TEXT,ownerId TEXT,status TEXT,createdAt INTEGER,updatedAt INTEGER,tags TEXT,cpf TEXT,protocol TEXT,awayAt INTEGER);
+    CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,chatId TEXT,at INTEGER,direction TEXT,text TEXT,userId TEXT,status TEXT,media TEXT,external TEXT,UNIQUE(direction,external));
+    CREATE INDEX IF NOT EXISTS history ON messages(chatId,at);
+    CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,chatId TEXT,data BLOB);
+    CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,chatId TEXT,value TEXT);
+    CREATE TABLE IF NOT EXISTS shortcuts(id TEXT PRIMARY KEY,sector TEXT,key TEXT,text TEXT,UNIQUE(sector,key));
+    CREATE TABLE IF NOT EXISTS audit(at INTEGER,userId TEXT,action TEXT,chatId TEXT);
+    CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY,value TEXT);
+  `)
+  if(!all('PRAGMA table_info(chats)').some(col=>col.name==='closedAt')) db.exec('ALTER TABLE chats ADD COLUMN closedAt INTEGER')
+  if(!get('SELECT 1 FROM users LIMIT 1')){
+    const salt=uuid()
+    try {
+      check(adminPassword,400,'Defina NOTARE_ADMIN_PASSWORD para o primeiro acesso')
+      run("INSERT INTO users VALUES(?, 'Administrador','admin','admin',1,?,?)",uuid(),salt,scryptSync(password(adminPassword),salt,64,options))
+    } catch(e){ db.close(); throw e }
+  }
+  const sessions=new Map(), streams=new Map(), pending=new Set(), attempts=new Map()
+  let wa={status:'offline',qr:null,error:null,typing:[]}, stopped=false
+  const settings=()=>JSON.parse(get('SELECT value FROM config WHERE id=1')?.value||'null') ||
+    {awayEnabled:false,awayText:'',start:'08:00',end:'17:00'}
+  const users=()=>all('SELECT id,name,login,role,active FROM users').map(u=>({...u,active:!!u.active}))
+  const session=id=>{
+    const s=sessions.get(id)
+    if(s?.until>Date.now()) return users().find(u=>u.active && u.id===s.id)
+    sessions.delete(id)
+  }
+  function broadcast(data='data: 1\n\n'){
+    for(const [res,id] of streams) {
+      if(!session(id)) res.end('data: 1\n\n')
+      else if(!res.write(data)) res.destroy()
+    }
+  }
+  const timer=setInterval(()=>{
+    for(const [k,v] of attempts) if(v.until<Date.now()) attempts.delete(k)
+    for(const [k,v] of sessions) if(v.until<Date.now()) sessions.delete(k)
+    broadcast(': ping\n\n')
+  },25000).unref()
+  function transaction(fn){
+    db.exec('BEGIN IMMEDIATE')
+    try { fn(); db.exec('COMMIT') }
+    catch(e){db.exec('ROLLBACK'); throw e}
+    broadcast()
+  }
+  const audit=(uid,action,cid=null)=>run('INSERT INTO audit VALUES(?,?,?,?)',Date.now(),uid,action,cid)
+  const visible=(u,c)=>u.role==='admin'||u.role===c.sector
+  const chat=id=>get('SELECT * FROM chats WHERE id=?',str(id))
+  const touch=id=>run('UPDATE chats SET updatedAt=? WHERE id=?',Date.now(),id)
+  function open(phone,name,sector,owner){
+    const now=Date.now(), id=uuid()
+    run("INSERT INTO chats VALUES(?,?,?,?,?,'open',?,?,'[]','','',0,NULL)",id,phone,name||phone,sector,owner,now,now)
+    return chat(id)
+  }
+  function state(me,q=''){
+    if(!me) return {me:null,users:[],chats:[],shortcuts:[],settings:{},wa:{status:'offline',typing:[]},audit:[]}
+    const admin=me.role==='admin'
+    const normalize=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    q=normalize(q.trim())
+    const rows=all('SELECT * FROM chats ORDER BY updatedAt DESC').filter(c=>visible(me,c))
+    const chats=rows.map(({awayAt,...c})=>{
+      c.tags=JSON.parse(c.tags)
+      c.messages=all('SELECT id,at,direction,text,userId,status,media FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
+        .map(m=>({...m,media:JSON.parse(m.media)}))
+      c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
+      return c
+    }).filter(c=>!q||[c.name,c.protocol,c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
+      .some(v=>normalize(v).includes(q)) || (/^[+()\d. /-]+$/.test(q)&&/\d/.test(q)&&[c.phone,c.cpf].some(v=>v.replace(/\D/g,'').includes(q.replace(/\D/g,'')))))
+    return {me,users:users().map(u=>admin||u.id===me.id?u:{...u,login:''}),chats,
+      shortcuts:all('SELECT * FROM shortcuts').filter(c=>visible(me,c)),settings:settings(),
+      wa:{...wa,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
+      audit:admin?all('SELECT * FROM audit ORDER BY rowid DESC LIMIT 500'):[]}
+  }
+  const channel=createChannel({dir:path.join(home,'session'),onMessage,
+    onStatus(update){
+      if(stopped)return
+      const {status=wa.status,qr=null,error=null,typing=wa.typing}=update
+      wa={status,qr,error,typing:Array.from(typing||[])}
+      broadcast()
+    },
+    onReceipt({id,status}){
+      if(stopped)return
+      if(run("UPDATE messages SET status=? WHERE direction='out' AND external=?",status,id).changes) broadcast()
+    }})
+  async function deliver(c,text,uid,action){
+    const id=uuid()
+    transaction(()=>{
+      run("INSERT INTO messages VALUES(?,?,?,'out',?,?,'pending',NULL,NULL)",id,c.id,Date.now(),text,uid)
+      touch(c.id); audit(uid,action,c.id)
+    })
+    let external
+    try { external=await channel.send(c.phone,text) } catch {}
+    if(stopped)return
+    transaction(()=>{
+      run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
+      if(!external) audit(uid,'failed',c.id)
+    })
+    check(external,502,'Falha no envio')
+  }
+  async function onMessage(m){
+    if(stopped)return
+    let reply
+    transaction(()=>{
+      const phone=phoneOf(m.phone), external=str(m.id,512)
+      if(get("SELECT 1 FROM messages WHERE direction='in' AND external=?",external))return
+      let c=get('SELECT * FROM chats WHERE phone=?',phone)
+      if(!c)c=open(phone,String(m.name||'').slice(0,120),'triagem',null)
+      if(c.status==='closed')run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL WHERE id=?",c.id)
+      let media=null,text=String(m.text||'').slice(0,65536)
+      const a=m.media
+      if(a && Buffer.isBuffer(a.data) && a.data.length<=10485760){
+        media={id:uuid(),name:String(a.name||'arquivo').slice(0,200),mime:String(a.mime||'application/octet-stream').slice(0,100),size:a.data.length}
+        run('INSERT INTO media VALUES(?,?,?)',media.id,c.id,a.data)
+      } else if(a) text+=' [Anexo recusado]'
+      const now=Date.now(),at=Number.isSafeInteger(m.at)?m.at:now
+      run("INSERT INTO messages VALUES(?,?,?,'in',?,NULL,'received',?,?)",uuid(),c.id,at,text,JSON.stringify(media),external)
+      touch(c.id)
+      const s=settings()
+      if(!s.awayEnabled||now-c.awayAt<12*3600000||Math.abs(now-at)>300000||wa.status!=='online')return
+      const hour=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',hourCycle:'h23',hour:'2-digit',minute:'2-digit'}).format(now)
+      if(hour<s.start||hour>=s.end){
+        run('UPDATE chats SET awayAt=? WHERE id=?',now,c.id)
+        reply=()=>deliver(c,s.awayText,null,'away')
+      }
+    })
+    if(reply)await reply().catch(()=>{})
+  }
+  const permit=ok=>check(ok,403,'Sem permissão')
+  const conflict=(ok,msg='Atendimento indisponível')=>check(ok,409,msg)
+  let hashing=0
+  async function hash(value,salt){
+    check(hashing<3,429,'Tente novamente mais tarde')
+    hashing++
+    try{return await derive(value,salt,64,options)}finally{hashing--}
+  }
+  async function action(b,sid,res){
+    const a=str(b.action),secure=origin?'; Secure':''
+    const cookie=(id,age)=>res.setHeader('Set-Cookie','notare='+id+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure)
+    if(a==='login'){
+      const login=str(b.login,64).toLowerCase()
+      const attempt=attempts.get(login)||{count:0,until:Date.now()+60000}
+      attempts.set(login,attempt)
+      check(++attempt.count<=10,429,'Aguarde um minuto')
+      const row=get('SELECT * FROM users WHERE login=? AND active=1',login)
+      const result=await hash(strRaw(b.password),row?.salt||uuid())
+      check(row&&timingSafeEqual(row.hash,result)&&get('SELECT 1 FROM users WHERE id=? AND salt=? AND active=1',row.id,row.salt),401,'Credenciais inválidas')
+      attempts.delete(login)
+      sessions.delete(sid)
+      sid=uuid()
+      sessions.set(sid,{id:row.id,until:Date.now()+28800000})
+      cookie(sid,28800)
+      audit(row.id,a);broadcast()
+      return sid
+    }
+    let u=session(sid)
+    check(u,401,'Sessão expirada')
+    if(a==='logout'){
+      sessions.delete(sid);cookie('',0);audit(u.id,a);broadcast();return null
+    }
+    if(['connect','disconnect'].includes(a)){
+      permit(u.role==='admin')
+      audit(u.id,a)
+      try{await channel[a]()}catch{check(false,502,'Falha no canal')}
+      broadcast();return sid
+    }
+    if(a==='send'){
+      const c=owned(u,b.chatId)
+      check(wa.status==='online',503,'WhatsApp desconectado')
+      const task=deliver(c,str(b.text,8192),u.id,a)
+      pending.add(task)
+      try{await task}finally{pending.delete(task)}
+      return sid
+    }
+    let salt,digest
+    if(a==='user'){
+      permit(u.role==='admin')
+      if(!b.id||b.password){
+        salt=uuid();digest=await hash(password(b.password),salt)
+        u=session(sid);permit(u?.role==='admin')
+      }
+    }
+    transaction(()=>{
+      const admin=u.role==='admin'
+      let cid=null
+      if(a==='user'){
+        const id=b.id?str(b.id):uuid(),name=str(b.name),login=str(b.login,64).toLowerCase()
+        const old=get('SELECT * FROM users WHERE id=?',id)
+        check((!b.id||old)&&['admin',...sectors].includes(b.role)&&typeof b.active==='boolean')
+        conflict(!get('SELECT 1 FROM users WHERE login=? AND id<>?',login,id),'Login em uso')
+        conflict(id!==u.id||(b.active&&b.role==='admin'),'Preserve seu acesso administrativo')
+        run(`INSERT INTO users VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+          name=excluded.name,login=excluded.login,role=excluded.role,active=excluded.active,salt=excluded.salt,hash=excluded.hash`,
+          id,name,login,b.role,+b.active,salt||old.salt,digest||old.hash)
+        if(!b.active||old?.role!==b.role)
+          run("UPDATE chats SET ownerId=NULL,updatedAt=? WHERE ownerId=? AND status='open'",Date.now(),id)
+        for(const [key,s] of sessions)if(s.id===id&&key!==sid)sessions.delete(key)
+      } else if(a==='settings'){
+        permit(admin)
+        const s=b.settings
+        check(s&&typeof s.awayEnabled==='boolean'&&[s.start,s.end].every(h=>typeof h==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(h))&&s.start<s.end)
+        const awayText=str(s.awayText??'',4096,!s.awayEnabled)
+        run('INSERT OR REPLACE INTO config VALUES(1,?)',JSON.stringify({awayEnabled:s.awayEnabled,awayText,start:s.start,end:s.end}))
+      } else if(a==='shortcut'||a==='deleteShortcut'){
+        const s=a==='shortcut'?b.shortcut:b
+        check(s&&typeof s==='object')
+        const id=s.id?str(s.id):uuid()
+        if(s.id)permit(visible(u,get('SELECT sector FROM shortcuts WHERE id=?',id)||{}))
+        if(a==='deleteShortcut'){
+          check(s.id);run('DELETE FROM shortcuts WHERE id=?',id)
+        }else{
+          check(sectors.includes(s.sector));permit(visible(u,s))
+          const key=str(s.key,60)
+          conflict(!get('SELECT 1 FROM shortcuts WHERE sector=? AND key=? AND id<>?',s.sector,key,id),'Atalho em uso')
+          run('INSERT OR REPLACE INTO shortcuts VALUES(?,?,?,?)',id,s.sector,key,str(s.text,8192))
+        }
+      } else if(a==='start'){
+        const phone=phoneOf(b.phone)
+        conflict(!get('SELECT 1 FROM chats WHERE phone=?',phone),'Contato já cadastrado')
+        cid=open(phone,str(b.name??'',120,true),admin?'triagem':u.role,u.id).id
+      } else {
+        const c=chat(b.chatId)
+        check(c,404,'Conversa não encontrada');permit(visible(u,c));cid=c.id
+        if(a==='claim'){
+          conflict(run("UPDATE chats SET ownerId=? WHERE id=? AND ownerId IS NULL AND status='open'",u.id,cid).changes)
+        } else if(a==='reopen'){
+          conflict(c.status==='closed')
+          run("UPDATE chats SET status='open',closedAt=NULL,ownerId=NULL WHERE id=?",cid)
+        } else {
+          owned(u,cid)
+          if(a==='transfer'){
+            check(sectors.includes(b.sector))
+            const owner=b.ownerId?str(b.ownerId):null
+            if(owner)check(users().some(t=>t.id===owner&&t.active&&visible(t,b)))
+            run('UPDATE chats SET sector=?,ownerId=? WHERE id=?',b.sector,owner,cid)
+            run("INSERT INTO messages VALUES(?,?,?,'note',?,?,'internal',NULL,NULL)",uuid(),cid,Date.now(),'Transferência para '+b.sector+' · '+(users().find(t=>t.id===owner)?.name||'fila'),u.id)
+          } else if(a==='close')run("UPDATE chats SET status='closed',closedAt=?,ownerId=NULL WHERE id=?",Date.now(),cid)
+          else if(a==='note')run("INSERT INTO messages VALUES(?,?,?,'note',?,?,'internal',NULL,NULL)",uuid(),cid,Date.now(),str(b.text,8192),u.id)
+          else if(a==='edit'){
+            check(Array.isArray(b.tags)&&b.tags.length<=50)
+            run('UPDATE chats SET name=?,cpf=?,protocol=?,tags=? WHERE id=?',str(b.name),str(b.cpf,32,true),str(b.protocol,120,true),JSON.stringify(b.tags.map(t=>str(t,60))),cid)
+          } else if(a==='record'){
+            const r=b.record
+            check(r&&['pedido','agenda','daje','protesto'].includes(r.type))
+            const id=r.id?str(r.id):uuid()
+            if(r.id)check(get('SELECT 1 FROM records WHERE id=? AND chatId=?',id,cid))
+            const dueAt=r.dueAt??null
+            check(dueAt===null||Number.isSafeInteger(dueAt))
+            run('INSERT OR REPLACE INTO records VALUES(?,?,?)',id,cid,JSON.stringify({id,type:r.type,title:str(r.title,256),detail:str(r.detail??'',8192,true),dueAt,status:str(r.status||'open',80)}))
+          }else check(false)
+        }
+        touch(cid)
+      }
+      audit(u.id,a,cid)
+    })
+    return sid
+  }
+  function strRaw(value){check(typeof value==='string'&&value.length<=256);return value}
+  function owned(u,id){
+    const c=chat(id)
+    check(c,404,'Conversa não encontrada')
+    permit(visible(u,c)&&(u.role==='admin'||c.ownerId===u.id))
+    conflict(c.status==='open')
+    return c
+  }
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'")
+    const json=(status,value)=>{
+      res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'})
+      res.end(JSON.stringify(value))
+    }
+    try{
+      const expected=origin||'http://127.0.0.1:'+server.address().port
+      permit(req.headers.host===new URL(expected).host)
+      if(req.headers.origin||req.method==='POST')permit(req.headers.origin===expected)
+      permit(req.headers['sec-fetch-site']!=='cross-site')
+      const {pathname:p,searchParams}=new URL(req.url,expected)
+      let sid=req.headers.cookie?.match(/(?:^|;\s*)notare=([\da-f-]+)/)?.[1]
+      if(req.method==='POST'&&p==='/api/action'){
+        check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415)
+        const chunks=[]
+        let size=0
+        for await(const chunk of req){size+=chunk.length;check(size<=131072,413);chunks.push(chunk)}
+        let b
+        try{b=JSON.parse(Buffer.concat(chunks).toString())}catch{check(false)}
+        check(b&&typeof b==='object')
+        sid=await action(b,sid,res)
+        return json(200,state(session(sid)))
+      }
+      check(req.method==='GET',405)
+      if(p.startsWith('/api/')){
+        const u=session(sid)
+        check(u,401,'Entre novamente')
+        if(p==='/api/state')return json(200,state(u,str(searchParams.get('q')||'',256,true)))
+        if(p==='/api/events'){
+          res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
+          streams.set(res,sid)
+          res.on('close',()=>streams.delete(res))
+          res.write('data: 1\n\n')
+          return
+        }
+        const match=p.match(/^\/api\/media\/([\da-f-]+)$/)
+        check(match,404)
+        const row=get('SELECT chatId FROM media WHERE id=?',match[1])
+        check(row,404);permit(visible(u,chat(row.chatId)))
+        const m=JSON.parse(get("SELECT media FROM messages WHERE chatId=? AND json_extract(media,'$.id')=?",row.chatId,match[1]).media)
+        const inline=/^(image\/(png|jpeg|gif|webp)|application\/pdf|audio\/(mpeg|ogg|mp4|wav))$/.test(m.mime)
+        res.setHeader('Content-Type',inline?m.mime:'application/octet-stream')
+        res.setHeader('Content-Disposition',(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(m.name.toWellFormed().replace(/[\\/\r\n]/g,'_')))
+        return res.end(get('SELECT data FROM media WHERE id=?',m.id).data)
+      }
+      const file=p==='/'?'/index.html':p
+      const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.ico':'image/x-icon'}
+      const type=types[path.extname(file)]
+      const visual=file.startsWith('/visual/')
+      check(type&&/^\/(?:[\w-]+\/)*[\w.-]+$/.test(file)&&(!visual||/\.(css|woff2)$/.test(file)),404)
+      const filename=path.join(__dirname,visual?'..':'public',file)
+      check(fs.existsSync(filename),404)
+      res.setHeader('Content-Type',type)
+      fs.createReadStream(filename).on('error',()=>res.destroy()).pipe(res)
+    }catch(e){
+      if(res.headersSent)return res.destroy()
+      json(e.codeHTTP||500,{error:e.codeHTTP?e.message:'Erro interno'})
+    }
+  })
+  server.shutdown=async()=>{
+    clearInterval(timer)
+    for(const res of streams.keys())res.end()
+    await new Promise(resolve=>server.close(resolve))
+    await Promise.allSettled([...pending])
+    stopped=true
+    try{await channel.close()}finally{db.close()}
+  }
+  return server
+}
+module.exports={createServer}
+if(require.main===module){
+  const server=createServer()
+  server.listen(8787,'127.0.0.1',()=>console.log('Notare http://127.0.0.1:8787'))
+  let closing=false
+  function shutdown(){if(!closing){closing=true;void server.shutdown()}}
+  process.on('SIGTERM',shutdown)
+  process.on('SIGINT',shutdown)
+}
