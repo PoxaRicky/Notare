@@ -21,6 +21,9 @@ const hasRankingContract = st => Array.isArray(st?.ranking)
 const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='desk',filter='open',mode='send',alerts=false,renderVersion=0
+let night=false
+try{night=localStorage.getItem('notare.theme')==='night'}catch{}
+document.documentElement.classList.toggle('night',night)
 let historyModal=null,historyToken=0,returnFocus=null
 let archiveModal=null,archiveToken=0,archiveContactToken=0,archiveMsgToken=0,archiveSearchTimer=null,archiveMsgTimer=null
 let quickSearchOpen=false
@@ -529,7 +532,7 @@ function render(editing=false){
     return btn('view','<i aria-hidden="true">'+icons[i]+'</i>'+label,id,'',pressed(id===view))
   }).join('')
   if($('nav').dataset.key!==navHtml){$('nav').innerHTML=navHtml;$('nav').dataset.key=navHtml}
-  const profHtml=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('logout','Sair')}</div>`
+  const profHtml=`<strong>${esc(state.me.name)}</strong><small>${state.me.jobTitle?esc(state.me.jobTitle)+' · ':''}${roles[state.me.role]}</small><div class="wrap">${btn('alerts',alerts?'Som ativo':'Alertas','', '',pressed(alerts))}${btn('theme',night?'☀️':'🌙','','icon-btn','aria-label="Alternar tema claro e escuro" title="Alternar tema claro e escuro"')}${btn('logout','Sair')}</div>`
   if($('#profile').dataset.key!==profHtml){$('#profile').innerHTML=profHtml;$('#profile').dataset.key=profHtml}
   const qHead=$('#queue>.row')
   if(qHead){
@@ -1639,6 +1642,12 @@ async function click(cmd,id,btnEl){
       renderFlowServices(list)
       return
     }
+    case 'theme':
+      night=!night
+      document.documentElement.classList.toggle('night',night)
+      try{localStorage.setItem('notare.theme',night?'night':'light')}catch{}
+      if(state)render(true)
+      return
     case 'alerts':
       alerts=!alerts
       if(alerts){

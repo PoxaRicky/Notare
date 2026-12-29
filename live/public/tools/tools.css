@@ -28,7 +28,7 @@ html.night .nt-tools [role=alert]:not(:empty){color:#ffb8b8;background:#3f1d1d}
 .nt-tools table{width:100%;border-collapse:collapse;text-align:left}
 .nt-tools :is(th,td){padding:8px 4px;border-top:1px solid var(--edge)}
 @container (max-width:850px){.nt-tools .nt-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container (max-width:470px){.nt-tools .nt-board{grid-template-columns:100%}.nt-tools table{font-size:12px}.nt-tools article{padding:12px}}
+@container (max-width:470px){.nt-tools .nt-board{grid-template-columns:100%}.nt-tools table{font-size:12px}.nt-tools article{padding:12px}.nt-tools :is(button,select,input){min-height:44px}}
 @media print{
  body:has(.nt-tools) *:not(.nt-tools,.nt-tools *,:has(.nt-tools)),.nt-tools header button{display:none!important}
  html:has(.nt-tools),body:has(.nt-tools),body :has(.nt-tools),.nt-tools,.nt-tools article{display:block!important;position:static!important;overflow:visible!important;height:auto!important;max-height:none!important;width:100%!important;background:white!important;color:black!important;container-type:normal!important}

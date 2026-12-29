@@ -280,7 +280,7 @@
       '}',
       '@keyframes nt-slide-in { from { opacity: 0.35; transform: translateY(6px); } to { opacity: 1; transform: none; } }',
 
-      /* Mongarde Header */
+      /* Page Header */
       '.nt-triagem-root .nt-header {',
       '  background: var(--nt-paper);',
       '  color: var(--nt-ink);',
@@ -597,7 +597,7 @@
       '.nt-triagem-root .nt-flow-name { font-weight: 700; display: block; color: var(--nt-ink); }',
       '.nt-triagem-root .nt-flow-meta { font-size: 11px; color: var(--nt-muted); display: block; }',
 
-      /* Pastel Mongarde Avatars */
+      /* Pastel Avatars */
       '.nt-triagem-root .nt-avatar {',
       '  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;',
       '  display: grid; place-items: center; font-size: 12.5px; font-weight: 700;',
@@ -606,7 +606,7 @@
       '.nt-triagem-root .nt-avatar.av-2 { background: var(--nt-av-2-bg); color: var(--nt-av-2-fg); }',
       '.nt-triagem-root .nt-avatar.av-3 { background: var(--nt-av-3-bg); color: var(--nt-av-3-fg); }',
 
-      /* WhatsApp simulator panel (Mongarde inbox look) */
+      /* WhatsApp simulator panel */
       '.nt-triagem-root .nt-wa-shell {',
       '  display: flex; flex-direction: column; background: var(--nt-paper);',
       '  border: 1px solid var(--nt-line); border-radius: 20px; box-shadow: var(--nt-shadow-card); overflow: hidden;',

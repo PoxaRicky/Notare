@@ -19,11 +19,8 @@
         <div><span class="eyebrow">Autor</span><h3>Henrique</h3>
         <a href="https://github.com/PoxaRicky" target="_blank" rel="noopener noreferrer">@PoxaRicky</a></div>
       </div>
-      <p>Projeto para o Tabelionato de Notas e Protesto de Casa Nova, Bahia.</p>
-      <details><summary>Design e licenças</summary>
-      <p>Estilo de Matheus Mongarde, ZapFlow OS, <a href="visual/LICENSE-ZapFlow.txt">licença MIT</a>. Referência de interface organizada por <a href="https://github.com/xCONEx/estilo-mongarde" target="_blank" rel="noreferrer">xCONEx</a>.</p>
-      <p>Conexão QR inspirada em <a href="https://github.com/matheusmongarde/pega-oferta" target="_blank" rel="noreferrer">Pega Oferta</a> com Baileys. <a href="LICENSE-Pega-Oferta.txt">Licença MIT</a>.</p><p>Ícones <a href="visual/LICENSE-lucide-static.txt">Lucide</a>. Tipografia <a href="visual/LICENSE-plus-jakarta-sans.txt">Plus Jakarta Sans</a> e <a href="visual/LICENSE-ibm-plex-mono.txt">IBM Plex Mono</a>.</p>
-      <p>Foto pública do GitHub armazenada no pacote para consulta offline.</p></details>`],
+      <p>Projeto desenvolvido por Henrique (@PoxaRicky) para o Tabelionato de Notas e Protesto de Casa Nova, Bahia.</p>
+      <p><a href="LICENSE" target="_blank" rel="noreferrer">Licença MIT</a> · Foto pública do autor armazenada no pacote para consulta offline.</p>`],
     privacidade: ['Privacidade','lock-keyhole',`
       <p class="eyebrow">Aviso do ambiente de testes</p>
       <h2>Política de privacidade</h2>

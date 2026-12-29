@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Notare | Estilo clean Mongarde para telas secundárias e componentes internos
+   Notare | Sistema visual para telas secundárias e componentes internos
    Carregado após visual/atendimento.css. Preserva a caixa principal (Atendimento)
    e harmoniza Minha mesa, Clientes e pedidos, Equipe, Supervisão, Administração,
    Login, Ficha/DAJE/Protesto, Modais, Perfil, Alertas, Formulários e Tabelas
@@ -7,7 +7,7 @@
    ========================================================================== */
 
 :root {
-  /* Alinhamento dos tokens legados de styles.css ao sistema Mongarde */
+  /* Alinhamento dos tokens legados de styles.css ao sistema visual Notare */
   --bg-canvas: var(--fog);
   --bg-surface: var(--paper);
   --bg-subtle: var(--soft);
@@ -534,7 +534,7 @@ html.night .checklist-item input[type="checkbox"] {
   background: var(--soft);
 }
 
-/* Subabas de Administração em cápsula Mongarde */
+/* Subabas de Administração em cápsula */
 .subtabs {
   display: inline-flex;
   align-items: center;

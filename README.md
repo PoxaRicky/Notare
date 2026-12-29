@@ -1,71 +1,53 @@
 # Notare
 
-Sistema de atendimento e controle de fluxo de conversas para o **Tabelionato de Notas e Protesto de Casa Nova – BA**, com interface simplificada (modos claro e escuro) e módulo local de conexão com WhatsApp por QR Code.
+Sistema local multiusuário de atendimento, triagem e gestão operacional via WhatsApp para o **Tabelionato de Notas e Protesto de Casa Nova – BA**, desenvolvido em Node.js 22+ e SQLite (WAL) com interface responsiva nos modos claro e escuro.
 
-## Atendimento multiusuário · piloto
+## Principais recursos
 
-Para o ensaio isolado no Windows execute `npm ci --ignore-scripts` e abra **Testar-Atendimento.cmd**. Use [a porta 8788](http://127.0.0.1:8788). O banco e a sessão ficam em `%LOCALAPPDATA%\Notare\piloto-multi`. Mantenha o terminal aberto durante o teste. A conta vinculada pode receber mensagens de múltiplos números. Use uma conta dedicada.
+- **Atendimento multiusuário por setor:** perfis `admin`, `triagem`, `notas` e `protesto`, fila com posse atômica (`Assumir`), notas internas sigilosas e transferências com aviso ao cliente e aceite explícito.
+- **Identificação automática e função:** cada mensagem enviada ao WhatsApp sai identificada em negrito com nome completo e função cadastrada (`*Nome - Função:*`), além de saudação automática ao assumir.
+- **Arquivos, áudios e ações em mensagens:** envio de anexos até 10 MiB (incluindo colar imagem com `Ctrl+V`), gravação de áudio pelo navegador, player com velocidade `1× / 1.5× / 2×`, além de **Editar texto** e **Apagar para todos** (inclusive em mensagens automáticas).
+- **Acervo do WhatsApp (👁️) e Histórico unificado:** sincronização priorizando mensagens mais recentes, busca por texto/telefone/tipo de mídia, recuperação sob demanda de anexos arquivados e envio direto de mensagens, arquivos e áudios pelo próprio acervo.
+- **Protocolo automático e automação opt-in:** protocolo exclusivo por ciclo (`NT-00000001`), boas-vindas com menu numerado roteável por setor, aviso de ausência fora do expediente e pesquisa opcional de satisfação (1 a 5).
+- **Ranking público com pódio:** aba dedicada visível para toda a equipe com pódio `2 — 1 — 3`, avaliações, atendimentos finalizados, horas online, destaque individual e exportação CSV/PDF.
+- **Ferramentas de cartório e relatórios:** controle de **Pedidos (Kanban)**, **Agenda**, **DAJE**, **Protesto**, **Atalhos (`/`)**, **Busca rápida (`Ctrl+K`)**, **Relatórios (TME, TMA, SLA)** com exportação CSV/PDF e **Auditoria**.
+- **Modo claro e escuro + backup consistente:** alternância instantânea de tema (`🌙`/`☀️`), banco SQLite em modo WAL e utilitário de backup com verificação de integridade SHA-256 e teste de restauração.
 
-O modo **Iniciar-Equipe.cmd** requer configuração local prévia de rede e certificado. Consulte [Windows](deploy/WINDOWS.md). Para uma instalação local comum siga abaixo.
+## Requisitos e execução
 
-Use Node.js 22.23 ou mais recente. No Windows abra **Iniciar-Atendimento.cmd**. Pelo terminal execute:
+Use **Node.js 22.12+** (recomendado 22.23+).
 
 ```bash
 npm ci --ignore-scripts
 npm run live
 ```
 
-No primeiro acesso crie uma senha longa no terminal e confirme. Abra [o painel local](http://127.0.0.1:8787) e entre como **admin**. O servidor entrega `live/public/index.html`. Crie contas individuais e valide permissões antes de vincular o WhatsApp. O QR conecta uma conta de verdade e aceita múltiplos contatos. Use um número exclusivo de teste e mensagens fictícias.
+### Atalhos no Windows
 
-As estações devem acessar o mesmo servidor. O SQLite e a sessão ficam por padrão em `~/.notare`. Clonar o Git não transfere esses dados. Veja [API e operação](live/API.md), [implantação e backups](deploy/README.md) e [roteiro de homologação](HOMOLOGACAO.md).
+- **`Iniciar-Atendimento.cmd`** — inicia o servidor local em [http://127.0.0.1:8787](http://127.0.0.1:8787) (dados em `~/.notare`).
+- **`Testar-Atendimento.cmd`** — inicia o ambiente piloto isolado em [http://127.0.0.1:8788](http://127.0.0.1:8788) (dados em `%LOCALAPPDATA%\Notare\piloto-multi`).
+- **`Iniciar-Equipe.cmd`** — inicia em rede interna com HTTPS (`https://<ip>:8443`) e backup diário automático (veja [deploy/WINDOWS.md](./deploy/WINDOWS.md)).
 
-O arquivo `index.html` na raiz é apenas para treinamento. O comando `npm start` continua reservado à caixa antiga de um único telefone. Nenhum dos dois importa dados para o painel multiusuário.
+No primeiro acesso, crie uma senha forte de administrador no terminal e entre como **`admin`**. Crie as contas individuais da equipe em **Equipe** antes de vincular o WhatsApp em **Configurações**.
 
-## Treinamento e caixas de teste separadas
+### Ambiente de treinamento offline
 
-- **Caixa de atendimento (`index.html`)** — fila **Abertos / Meus / Na fila**, ficha sob demanda, notas internas, transferências, equipe, supervisão, administração, pedidos (Kanban), triagem, agenda, consultas, créditos e política de privacidade.
-- **Guia de treinamento (`tutorial.html`)** — manual interativo em 14 seções com exercício prático.
-- **Conexão real com WhatsApp por QR (`whatsapp/qr-server.cjs`)** — baseada no fluxo de vínculo de aparelho do [Pega Oferta](https://github.com/matheusmongarde/pega-oferta) com `@whiskeysockets/baileys`, isolada para um único telefone de teste autorizado.
-- **Modo alternativo Cloud API (`whatsapp/server.cjs`)** — mantido como opção secundária em `npm run cloud` (veja [whatsapp/LEIA-ME.md](./whatsapp/LEIA-ME.md)).
+Abra `index.html` diretamente no navegador para explorar o modo demonstração com dados fictícios (ou `tutorial.html` para o guia interativo). O comando `npm start` mantém disponível a caixa isolada de teste único, e `npm run cloud` mantém a opção alternativa via Cloud API ([whatsapp/LEIA-ME.md](./whatsapp/LEIA-ME.md)).
 
-## Como usar
+## Documentação
 
-### 1. Demonstração e treinamento (sem instalar nada)
+- [API e protocolo do servidor](./live/API.md)
+- [Sistema visual e diretrizes de design](./DESIGN.md)
+- [Arquitetura do projeto](./docs/arquitetura.md)
+- [Implantação e backups](./deploy/README.md) · [Configuração Windows HTTPS](./deploy/WINDOWS.md)
+- [Roteiro de homologação](./HOMOLOGACAO.md)
+- [Pesquisa de atendimento notarial](./ATENDIMENTO-NOTARIAL.md) · [Revisão jurídica preliminar](./REVISAO-JURIDICA.md)
 
-Abra `index.html` diretamente no navegador (ou `tutorial.html` para acompanhar o guia de treinamento).
+## Segurança e privacidade
 
-### 2. Teste real do WhatsApp por QR Code
-
-**Requisitos:** Node.js `>= 22.12.0` e dois celulares de teste (um para o número vinculado como atendente e outro como cliente autorizado).
-
-#### No Windows
-
-Execute **`Iniciar-WhatsApp.cmd`**. Na primeira vez, o script instala as dependências com `npm ci --ignore-scripts --no-fund`, inicia o servidor local em `127.0.0.1:3977` e abre a caixa privada no navegador.
-
-#### Em Linux, macOS ou via terminal
-
-```bash
-npm ci --ignore-scripts
-npm start
-```
-
-Abra no navegador **deste mesmo computador** o endereço completo exibido no terminal (`http://127.0.0.1:3977/#<chave-de-sessao>`).
-
-#### Passo a passo na caixa local
-
-1. Informe o **celular do cliente de teste** no formato internacional (`55` + DDD + número, apenas dígitos) e a **assinatura** que será adicionada em cada resposta.
-2. Clique em **Conectar WhatsApp** e aguarde o QR Code.
-3. No WhatsApp do celular atendente, acesse **Aparelhos conectados → Conectar um aparelho** e leia o QR Code exibido na tela.
-4. Pelo celular autorizado do cliente, envie uma mensagem de texto para o número vinculado.
-5. Na caixa local, clique em **Assumir atendimento**, escreva a resposta e confirme o destinatário e a assinatura antes do envio.
-6. Ao encerrar o teste, clique em **Desvincular e limpar** e confirme a remoção em **Aparelhos conectados** no celular.
-
-## Segurança, privacidade e limites do piloto
-
-- **Conexão não oficial:** o vínculo via Baileys não utiliza a API oficial da Meta e está sujeito a desconexões ou restrições da conta. Use preferencialmente um número secundário e dados fictícios.
-- **Sessão fora do repositório:** os arquivos de autenticação ficam na pasta de dados do usuário (`%LOCALAPPDATA%\Notare\whatsapp-test` no Windows ou `~/.local/share/Notare/whatsapp-test` em Linux/macOS), nunca dentro do projeto Git.
-- **Isolamento do piloto:** apenas mensagens de texto do número autorizado são exibidas (até 150 mensagens em memória). Grupos, canais, listas de transmissão, histórico antigo e ecos são ignorados; anexos não são baixados.
-- **Sem exposição na rede:** o servidor escuta exclusivamente em `127.0.0.1:3977` e exige o token de sessão gerado a cada execução.
+- **Sessões e dados fora do repositório:** SQLite, anexos, backups e sessão do WhatsApp ficam sempre em `NOTARE_HOME`, nunca dentro do projeto Git.
+- **Proteções HTTP:** cookies `HttpOnly` e `SameSite=Strict`, validação estrita de `Host`, `Origin` e `Sec-Fetch-Site`, CSP restritiva e senhas derivadas com `scrypt` + sal individual.
+- **Conexão não oficial:** o vínculo por QR Code via `@whiskeysockets/baileys` não utiliza a API oficial da Meta e pode sofrer desconexões ou restrições. Valide com um número dedicado de teste antes de operar em produção.
 
 ## Testes automatizados
 
@@ -74,14 +56,10 @@ npm test
 npm run test:ui
 ```
 
-- `npm test` cobre armazenamento, Cloud API, QR, canal multicontato, API SQLite e relatórios. O teste de navegador dos relatórios depende de Chrome ou Edge.
-- `node --test tests/backup.cjs` valida a rotina de backup. A suíte de interface também exercita o painel multiusuário com canal simulado.
-- `npm run test:ui` executa os fluxos completos no navegador (`tests/fluxos.cjs`), auditoria responsiva e de acessibilidade (`tests/mobile.cjs`) e testes de interface da caixa local (`tests/caixa.cjs`).
+- `npm test` valida armazenamento, API multiusuário, canal WhatsApp, acervo, recuperação de mídia, fluxo de atendimento, relatórios e backup/restauração em WAL.
+- `npm run test:ui` executa testes end-to-end no navegador (desktop e móvel), acessibilidade, painel ao vivo, ranking, assinatura, ações em mensagens e acervo.
 
-## Autor, créditos e licenças
+## Autor e licença
 
 - **Autor:** Henrique ([@PoxaRicky](https://github.com/PoxaRicky))
-- **Licença do projeto:** [MIT](./LICENSE)
-- **Identidade visual:** inspirada no ZapFlow OS de Matheus Mongarde ([MIT](./visual/LICENSE-ZapFlow.txt)) e na referência [estilo-mongarde](https://github.com/xCONEx/estilo-mongarde).
-- **Fluxo de conexão por QR:** inspirado no [Pega Oferta](https://github.com/matheusmongarde/pega-oferta) ([MIT](./LICENSE-Pega-Oferta.txt)) com `@whiskeysockets/baileys`.
-- **Ícones e tipografia:** [Lucide](./visual/LICENSE-lucide-static.txt), [Plus Jakarta Sans](./visual/LICENSE-plus-jakarta-sans.txt) e [IBM Plex Mono](./visual/LICENSE-ibm-plex-mono.txt).
+- **Licença:** [MIT](./LICENSE)

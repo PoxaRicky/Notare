@@ -34,8 +34,5 @@ jobs:
       - name: Instalar dependencias sem scripts
         run: npm ci --ignore-scripts
 
-      - name: Executar suite principal de testes
+      - name: Executar suite principal de testes (incluindo backup e restauracao)
         run: npm test
-
-      - name: Executar testes de backup e restauracao
-        run: node --test tests/backup.cjs

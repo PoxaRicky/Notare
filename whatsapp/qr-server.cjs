@@ -1,4 +1,4 @@
-// Conexão de aparelho inspirada no Pega Oferta. Ver LICENSE-Pega-Oferta.txt.
+// Conexão local de aparelho WhatsApp por QR Code (Baileys). Autor: Henrique (@PoxaRicky).
 'use strict';
 const {create}=require('./server.cjs');
 const fs=require('node:fs/promises');

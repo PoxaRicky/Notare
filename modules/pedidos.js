@@ -728,7 +728,7 @@
 
   /* ========================================================================
      4. CSS estritamente encapsulado sob .np-app[data-notare-pedidos="1"]
-        Estilo Mongarde (atendimento.css) · Jakarta + Plex · Claro e .night
+        Sistema visual Notare (atendimento.css) · Jakarta + Plex · Claro e .night
      ======================================================================== */
 
   var SCOPED_CSS = [
@@ -811,7 +811,7 @@
     '@keyframes np-slide-in { from { opacity: 0.35; transform: translateY(6px); } to { opacity: 1; transform: none; } }',
     '@keyframes np-glide { from { opacity: 0.35; transform: translateX(12px); } to { opacity: 1; transform: none; } }',
 
-    /* Mongarde Header */
+    /* Page Header */
     '.np-app .np-header {',
     '  background: var(--np-paper); color: var(--np-ink);',
     '  padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;',
