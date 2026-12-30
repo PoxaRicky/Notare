@@ -393,12 +393,28 @@ test('Desktop (1366x660): privacidade, Todos atuais, WhatsApp Web sync, históri
   await delay(150)
   assert.ok(mock.stats.whatsappHits.length>=1,'Deve buscar contatos sincronizados do WhatsApp logo após o login')
 
-  // 2. Ir para Atendimento: c-priv (de João) NÃO aparece em Abertas/Fila/Sem resposta/Minhas
+  // 2. Ir para Atendimento: 4 abas (Abertas, Filas, Encerradas, Todas)
   await ui.menu('desk')
   await ui.wait("visible('#filters') && visible('#list')")
-  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Privado João')"),false)
+  assert.deepEqual(await ui.run("els('#filters [data-do=filter]').map(b=>b.dataset.id)"),['open','waiting','closed','all'])
+  // Por padrão (olhinho desligado), Abertas mostra SOMENTE protocolos abertos de Maria (c1), sem fila livre (c-free) nem privado de João (c-priv)
   assert.equal(await ui.run("el('#list').textContent.includes('Cliente Maria')"),true)
-  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Fila Livre')"),true)
+  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Fila Livre')"),false)
+  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Privado João')"),false)
+  assert.ok(await ui.run("!!el('#list .queue-tag')"),'Abertas deve exibir etiqueta de fila')
+
+  // Aba Filas: SOMENTE quem está em aguardo (c-free), com etiquetas de filas clicáveis
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('#queue-tags') && el('#list').textContent.includes('Cliente Fila Livre')")
+  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Maria')"),false)
+  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Privado João')"),false)
+  assert.ok(await ui.run("el('#list [data-id=c-free] .queue-tag').textContent.includes('Fila') && el('#list [data-id=c-free]').textContent.includes('Em aguardo')"))
+  // Filtrar por etiqueta de fila Notas -> vazio; voltar para Triagem -> aparece c-free; voltar para Todas as filas
+  await ui.run("click('#queue-tags [data-do=queueTag][data-id=notas]')")
+  await ui.wait("!el('#list [data-id=c-free]')")
+  await ui.run("click('#queue-tags [data-do=queueTag][data-id=triagem]')")
+  await ui.wait("visible('#list [data-id=c-free]')")
+  await ui.run("click('#queue-tags [data-do=queueTag][data-id=\"\"]')")
 
   // Barra de sincronização ao vivo
   mock.setWa({syncing:true})
@@ -406,23 +422,31 @@ test('Desktop (1366x660): privacidade, Todos atuais, WhatsApp Web sync, históri
   mock.setWa({syncing:false})
   await ui.wait("!visible('#wa-sync-bar')")
 
-  // 3. Aba "Todos atuais" (all_active): mostra o atendimento privado de João com cadeado e card protegido
-  await ui.run("click('#filters [data-id=all_active]')")
-  await ui.wait("el('#list').textContent.includes('Cliente Privado João') && el('#list').textContent.includes('Com João Souza')")
+  // 3. Olhinho ligado (#btn-eye-others): em Abertas revela o atendimento privado de João com cadeado e card protegido
+  await ui.run("click('#filters [data-id=open]')")
+  await ui.wait("visible('#btn-eye-others')")
+  await ui.run("click('#btn-eye-others')")
+  await ui.wait("visible('#others-banner') && el('#list').textContent.includes('Cliente Privado João') && el('#list').textContent.includes('Com João Souza')")
   await ui.run("click('#list [data-do=openActiveItem][data-id=c-priv]')")
   await ui.wait("visible('.private-card') && el('.private-card').textContent.includes('Atendimento privado em andamento') && el('.private-card').textContent.includes('João Souza')")
   assert.equal(await ui.run("el('#history').textContent.includes('SEGREDOS PRIVADOS DO CLIENTE JOAO')"),false)
 
-  // Se Maria estiver vendo c-free e João assumir via SSE, exibe painel de privacidade em vez de tela vazia quebrada
-  await ui.run("click('#filters [data-id=open]')")
+  // Em Todas com olhinho ligado também inclui atendimento com outro funcionário; ao desligar o olhinho, oculta
+  await ui.run("click('#filters [data-id=all]')")
+  await ui.wait("el('#list').textContent.includes('Cliente Privado João') && el('#list').textContent.includes('Contato Sync WhatsApp')")
+  await ui.run("click('#btn-eye-others')")
+  await ui.wait("!el('#others-banner') && !el('#list').textContent.includes('Cliente Privado João')")
+
+  // Se Maria estiver vendo c-free na aba Filas e João assumir via SSE, exibe painel de privacidade em vez de tela vazia quebrada
+  await ui.run("click('#filters [data-id=waiting]')")
   await ui.wait("visible('#list [data-id=c-free]')")
   await ui.run("click('#list [data-id=c-free]')")
   await ui.wait("el('header').textContent.includes('Cliente Fila Livre')")
   mock.claimChatByOther('c-free','u-joao')
   await ui.wait("visible('.private-card') && el('.private-card').textContent.includes('João Souza')")
 
-  // 4. Aba WhatsApp + paginação + conversa direta do WhatsApp + "Abrir na fila de atendimento"
-  await ui.run("click('#filters [data-id=whatsapp]')")
+  // 4. Aba Todas + paginação + conversa direta do WhatsApp + "Abrir na fila de atendimento"
+  await ui.run("click('#filters [data-id=all]')")
   await ui.wait("el('#list').textContent.includes('Contato Sync WhatsApp') && visible('[data-do=waMoreContacts]')")
   await ui.run("click('[data-do=waMoreContacts]')")
   await ui.wait("el('#list').textContent.includes('Contato Extra Página 2')")
@@ -437,7 +461,8 @@ test('Desktop (1366x660): privacidade, Todos atuais, WhatsApp Web sync, históri
   await ui.wait("el('#list').textContent.includes('Contatos do WhatsApp') && el('#list').textContent.includes('Contato Extra Página 2')")
   await ui.run("fill('#query','')")
 
-  // 6. Abrir c1: histórico auto-mesclado do WhatsApp + divisores de data + agrupamento + SVG checkmarks + Reenviar + FAB scroll + Emoji + Copiar + Lightbox
+  // 6. Abrir c1 na aba Abertas: histórico auto-mesclado do WhatsApp + divisores de data + agrupamento + SVG checkmarks + Reenviar + FAB scroll + Emoji + Copiar + Lightbox
+  await ui.run("click('#filters [data-id=open]')")
   await ui.wait("visible('#list [data-id=c1]')")
   await ui.run("click('#list [data-id=c1]')")
   await ui.wait("visible('#compose') && el('#history').textContent.includes('Mensagem sincronizada anterior do WhatsApp')")
@@ -508,16 +533,17 @@ test('Desktop (1366x660): privacidade, Todos atuais, WhatsApp Web sync, históri
   const ghostSend=mock.stats.actions.filter(a=>a.action==='send').at(-1)
   assert.equal(ghostSend.unsigned,true)
 
-  // Admin: visão administrativa em atendimento de outro colega
+  // Admin: por padrão Abertas mostra só os dele; olhinho ligado revela atendimento de outro colega com Visão administrativa
   await ui.run("click('[data-do=logout]')")
   await ui.wait("visible('#credentials')")
   await ui.run("fill('[name=login]','admin');fill('[name=password]','12345678');click('#credentials button')")
   await ui.wait("visible('.nt-dash')")
   await ui.menu('desk')
-  await ui.wait("visible('#filters [data-id=all_active]')")
-  await ui.run("click('#filters [data-id=all_active]')")
-  await ui.wait("visible('#list [data-do=openActiveItem][data-id=c-priv]')")
-  await ui.run("click('#list [data-do=openActiveItem][data-id=c-priv]')")
+  await ui.wait("visible('#btn-eye-others')")
+  assert.equal(await ui.run("el('#list').textContent.includes('Cliente Privado João')"),false)
+  await ui.run("click('#btn-eye-others')")
+  await ui.wait("visible('#list [data-do=chat][data-id=c-priv]')")
+  await ui.run("click('#list [data-do=chat][data-id=c-priv]')")
   await ui.wait("visible('.admin-privacy-banner') && el('.admin-privacy-banner').textContent.includes('Visão administrativa')")
 
   assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'),'Zero overflow horizontal no desktop 1366x660')

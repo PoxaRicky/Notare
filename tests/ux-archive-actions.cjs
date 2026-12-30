@@ -490,6 +490,8 @@ for(const mobile of [false,true])test('Assinatura, transferência pendente, edit
   await ui.wait("visible('.nt-dash')")
   await ui.menu('desk')
   await ui.wait("visible('#queue')")
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('#list [data-id=c1]') && visible('#list [data-id=c2]')")
   assert.ok(await ui.run("el('#list [data-id=c1]').textContent.includes('Aceite pendente · para você')"))
   assert.ok(await ui.run("el('#list [data-id=c2]').textContent.includes('Transferida para a fila')"))
 
@@ -503,6 +505,8 @@ for(const mobile of [false,true])test('Assinatura, transferência pendente, edit
 
   // Aceitar da fila
   if(mobile)await ui.run("click('[data-do=back]')")
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('[data-do=chat][data-id=c2]')")
   await ui.run("click('[data-do=chat][data-id=c2]')")
   await ui.wait("visible('[data-do=claim]') && el('[data-do=claim]').textContent.includes('Assumir da fila')")
   await ui.run("click('[data-do=claim]')")

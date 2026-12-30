@@ -390,13 +390,17 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   await ui.menu('desk')
   await ui.wait("visible('#queue')")
 
-  // 2. Fotos na fila (c1 com foto blob:, c2 204 fallback iniciais) + serviço na fila + proteção XSS
+  // 2. Fotos na fila (c1 com foto blob: em Abertas, c2 204 fallback iniciais em Filas) + serviço na fila + proteção XSS
   await ui.wait("!!el('#list [data-id=c1] .avatar-img')")
   assert.match(await ui.run("el('#list [data-id=c1] .avatar-img').src"),/^blob:/)
-  assert.equal(await ui.run("!!el('#list [data-id=c2] .avatar-img')"),false)
-  assert.equal(await ui.run("el('#list [data-id=c2] .avatar').textContent.trim()"),'JO')
   assert.ok(await ui.run("el('#list [data-id=c1] .svc-pill').textContent.includes('Procuração')"))
   assert.equal(await ui.run("!!el('#list [data-id=c1] .svc-pill img')"),false)
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('#list [data-id=c2]')")
+  assert.equal(await ui.run("!!el('#list [data-id=c2] .avatar-img')"),false)
+  assert.equal(await ui.run("el('#list [data-id=c2] .avatar').textContent.trim()"),'JO')
+  await ui.run("click('#filters [data-id=open]')")
+  await ui.wait("visible('#list [data-id=c1]')")
 
   // Cache curto de foto: múltiplos SSE não refazem /api/photo
   await delay(150)
@@ -479,15 +483,17 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
   await ui.run("click('dialog [data-do=cancel]')")
 
-  // Busca por protocolo mantida
+  // Busca por protocolo mantida (c2 está em Filas)
   if(mobile)await ui.run("click('[data-do=back]')")
-  await ui.run("fill('#query','NT-2026-0002')")
+  await ui.run("click('#filters [data-id=waiting]');fill('#query','NT-2026-0002')")
   await ui.wait("els('#list [data-do=chat]').length===1 && el('#list').textContent.includes('João Sem Foto')")
   await ui.run("fill('#query','')")
-  await ui.wait("els('#list [data-do=chat]').length===2")
+  await ui.wait("els('#list [data-do=chat]').length===1")
 
   // Troca de contato cancela resposta lenta de histórico do contato anterior
   mock.setSlowHistory('c1')
+  await ui.run("click('#filters [data-id=open]')")
+  await ui.wait("visible('[data-do=chat][data-id=c1]')")
   await ui.run("click('[data-do=chat][data-id=c1]')")
   await ui.wait("visible('[data-do=history]')")
   await ui.run("click('[data-do=history]')")
@@ -495,6 +501,8 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   // Fecha e troca para c2 antes da resposta lenta de c1 terminar
   await ui.run("click('dialog [data-do=cancel]')")
   if(mobile)await ui.run("click('[data-do=back]')")
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('[data-do=chat][data-id=c2]')")
   await ui.run("click('[data-do=chat][data-id=c2]')")
   await ui.wait("el('header').textContent.includes('João Sem Foto')")
   await ui.run("click('[data-do=history]')")
@@ -570,7 +578,8 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   await ui.run("fill('[name=login]','ana');fill('[name=password]','12345678');click('#credentials button')")
   await ui.wait("visible('.nt-dash')")
   await ui.menu('desk')
-  await ui.wait("visible('#queue')")
+  await ui.wait("visible('#queue') && visible('#btn-eye-others')")
+  await ui.run("click('#btn-eye-others')")
   await ui.wait("!!el('#list [data-id=c1] .avatar-img')")
   assert.ok((mock.stats.photoHits.c1||0)>hitsAfterLogout,'Foto deve recarregar após logout/novo login')
   assert.equal(await ui.run("!!el('[data-id=config],[data-id=audit]')"),false)

@@ -235,7 +235,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         d.service=get('SELECT service FROM cycles WHERE chatId=? ORDER BY id DESC LIMIT 1',id)?.service||''
         describeWaiting(d,all('SELECT at,direction,status FROM messages WHERE chatId=? ORDER BY at,rowid',id))
       }
-      return {id,phone,name,sector,ownerId,ownerName:names.get(ownerId)||'',pendingOwnerId,
+      return {id,phone,name,...archive.identity(phone),sector,ownerId,ownerName:names.get(ownerId)||'',pendingOwnerId,
         pendingOwnerName:names.get(pendingOwnerId)||'',transferPending:!!c.transferPending,service:d.service,
         priority:c.priority||'normal',protocol,updatedAt,waitingSince:d.waitingSince,awaitingReply:d.awaitingReply,
         privateToOther:!!ownerId&&ownerId!==me.id,canOpen:canAccessChat(me,c)}

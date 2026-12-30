@@ -410,26 +410,36 @@ for(const mobile of [false,true])test('Wave-2 UI: setores dinâmicos, multisseto
   assert.deepEqual(userAct.sectors,['triagem','notas','protesto'])
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
-  // 5. Fila inteligente: filtro Sem resposta, setor, prioridade, ordenação por espera e badges ao vivo
+  // 5. Fila inteligente: 4 abas (Abertas próprias por padrão, Filas só em aguardo), olhinho, Sem resposta, setor, prioridade, ordenação por espera e badges ao vivo
   await ui.menu('desk')
   await ui.wait("visible('#q-subfilters') && visible('#list')")
-  // Badges de prioridade e tempo de espera (c1 >= 15m warn, c2 >= 30m danger, c3 calm)
+  // Por padrão Abertas mostra só c1 (do admin) com wait-pill.warn
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c1'])
   assert.ok(await ui.run("!!el('#list [data-id=c1] .wait-pill.warn')"))
+  // Aba Filas mostra SOMENTE quem está em aguardo (c2) com etiqueta de fila, danger e urgent
+  await ui.run("click('#filters [data-id=waiting]')")
+  await ui.wait("visible('#queue-tags') && visible('#list [data-id=c2]')")
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c2'])
   assert.ok(await ui.run("!!el('#list [data-id=c2] .wait-pill.danger') && !!el('#list [data-id=c2] .prio-pill.urgent')"))
+  // Voltar para Abertas e ligar o olhinho -> mostra c1 (admin) e c3 (Maria)
+  await ui.run("click('#filters [data-id=open]');click('#btn-eye-others')")
+  await ui.wait("visible('#list [data-id=c3]')")
   assert.ok(await ui.run("!!el('#list [data-id=c3] .wait-pill.calm') && !!el('#list [data-id=c3] .prio-pill.legal')"))
-  // Ordenação por tempo de espera: urgent (c2) > legal (c3) > normal (c1)
+  // Ordenação por tempo de espera: legal (c3) > normal (c1)
   await ui.run("click('[data-do=toggleSort]')")
-  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c2','c3','c1'])
-  // Filtro Sem resposta
-  await ui.run("click('#filters [data-id=unanswered]')")
-  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c2','c1'])
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c3','c1'])
+  // Chip Sem resposta -> apenas c1
+  await ui.run("click('#wa-quick-filters [data-id=unanswered]')")
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c1'])
+  await ui.run("click('#wa-quick-filters [data-id=all]')")
   // Filtro de setor e prioridade
-  await ui.run("click('#filters [data-id=open]');fill('#q-sector','notas')")
+  await ui.run("fill('#q-sector','notas')")
   assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c3','c1'])
   await ui.run("fill('#q-priority','legal')")
   assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c3'])
   await ui.run("fill('#q-sector','');fill('#q-priority','')")
-  assert.equal(await ui.run("els('#list [data-do=chat]').length"),3)
+  assert.equal(await ui.run("els('#list [data-do=chat]').length"),2)
+  await ui.run("click('#btn-eye-others')")
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
   // 6. Abrir c1: Reply/Quote, Busca na conversa, Modelos inline (/), Prioridade e Ficha
@@ -520,6 +530,7 @@ for(const mobile of [false,true])test('Wave-2 UI: setores dinâmicos, multisseto
   await ui.run("fill('[name=login]','maria');fill('[name=password]','12345678');click('#credentials button')")
   await ui.wait("visible('.nt-dash')")
   await ui.menu('desk')
+  await ui.run("click('#filters [data-id=waiting]')")
   await ui.wait("visible('#list [data-id=c1]')")
   await ui.run("click('[data-do=chat][data-id=c1]')")
   await ui.wait("visible('.handover-banner') && visible('[data-do=claim]') && visible('[data-do=declineTransfer]')")

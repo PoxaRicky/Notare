@@ -106,7 +106,7 @@ const hasRankingContract = st => Array.isArray(st?.ranking)
 const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='dashboard',filter='open',mode='send',alerts=false,renderVersion=0
-let qSector='',qService='',qPriority='',qSort='recent'
+let qSector='',qService='',qPriority='',qSort='recent',showOthers=false
 let scopedFilter='all'
 let activeWaKey='',waSessionEpoch=0,waAbortController=new AbortController()
 let convPrefs={scope:'',favorites:new Set(),pinned:new Set(),readAt:new Map(),manualUnread:new Set()}
@@ -275,6 +275,22 @@ function excerptHighlightHtml(text,q,maxLen=112){
   const prefix=winStart>0?'…':''
   const suffix=winEnd<clean.length?'…':''
   return prefix+highlightEsc(clean.slice(winStart,winEnd),q)+suffix
+}
+function isActiveItemWithOther(item){
+  if(!item)return false
+  if(item.status&&item.status!=='open')return false
+  const myId=state?.me?.id
+  if(item.ownerId&&item.ownerId!==myId)return true
+  if(item.transferPending&&item.pendingOwnerId&&item.pendingOwnerId!==myId)return true
+  return false
+}
+function isPhoneWithOther(phone){
+  if(!phone)return false
+  const p=String(phone).trim()
+  const actItem=allActiveSource().find(a=>a.phone===p)
+  if(actItem)return isActiveItemWithOther(actItem)
+  const local=state?.chats?.find(c=>c.phone===p&&c.status==='open')
+  return !!local&&isActiveItemWithOther(local)
 }
 function isPhonePrivateToOther(phone){
   if(!phone||admin())return false
@@ -476,6 +492,13 @@ function matchesScopedFilter(item){
   if(scopedFilter==='favorites')return isFavorited(item)
   if(scopedFilter==='pinned')return isPinned(item)
   if(scopedFilter==='unread')return isUnread(item)
+  if(scopedFilter==='unanswered'){
+    if(Array.isArray(item?.messages))return isChatAwaiting(item)
+    if(item&&typeof item==='object'&&'awaitingReply' in item)return !!item.awaitingReply
+    const linked=item?.phone?state?.chats.find(c=>c.phone===item.phone):null
+    if(linked)return isChatAwaiting(linked)
+    return false
+  }
   return true
 }
 function sortPinnedFirst(items,baseCompare){
@@ -514,6 +537,8 @@ function clearConversationDom(){
   $('#list')?.replaceChildren()
   $('#filters')?.replaceChildren()
   $('#thread-banners')?.remove()
+  $('#others-banner')?.remove()
+  $('#queue-tags')?.remove()
   $('#wa-all-bar')?.remove()
   $('#wa-quick-filters')?.remove()
   $('#q-subfilters')?.remove()
@@ -540,6 +565,7 @@ function resetWaSessionState({clearDom=true,closeDialogs=true}={}){
   emojiOpenScope=''
   dropDepth=0
   scopedFilter='all'
+  showOthers=false
   qSector='';qService='';qPriority=''
   drafts.clear()
   inlineHistoryCache.clear()
@@ -667,7 +693,9 @@ function isPrivateToOther(c){
 function allActiveSource(){
   if(Array.isArray(state?.allActive))return state.allActive
   return (state?.chats||[]).filter(c=>c.status==='open').map(c=>({
-    id:c.id,phone:c.phone,name:c.name,sector:c.sector,
+    id:c.id,phone:c.phone,name:c.name,
+    ...('savedName' in c||'profileName' in c||'username' in c?{savedName:c.savedName??null,profileName:c.profileName??null,username:c.username??null}:{}),
+    sector:c.sector,
     ownerId:c.ownerId||null,ownerName:c.ownerId?user(c.ownerId):null,
     pendingOwnerId:c.pendingOwnerId||null,pendingOwnerName:c.pendingOwnerId?user(c.pendingOwnerId):null,
     transferPending:!!c.transferPending,service:c.service||'',priority:c.priority||'normal',
@@ -1052,6 +1080,7 @@ function lock(){
   events=state=null
   dirty=false
   ghostMode=false
+  showOthers=false
   qSort='recent'
   activeWaKey=''
   resetWaSessionState({clearDom:true,closeDialogs:false})
@@ -1144,7 +1173,7 @@ async function loadWaContacts(more=false){
   const offset=more?waStore.contacts.length:0
   waStore.loading=true
   waStore.error=''
-  if(view==='desk'&&filter==='whatsapp')queue()
+  if(view==='desk'&&filter==='all')queue()
   try{
     const data=await fetchArchiveContacts('',offset,signal)
     if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||waStore.token!==tok)return
@@ -1906,9 +1935,17 @@ async function act(body){
         chatId=found.id
         privateChatView=null
         waContactView=null
-        mode='send';filter='open';scopedFilter='all';results=null;$('#query').value=''
+        mode='send'
+        filter=found.status==='closed'?'closed':(found.ownerId?'open':'waiting')
+        scopedFilter='all';results=null;$('#query').value=''
         resetWaSearch()
       }
+    }
+    if(body.action==='claim' && filter==='waiting'){
+      filter='open'
+    }
+    if(body.action==='release' && filter==='open'){
+      filter='waiting'
     }
     if(body.action==='login'){$('#credentials').reset();view='dashboard'}
     receive(data)
@@ -1948,7 +1985,7 @@ function openChat(id){
     if(target){
       markConversationRead(target)
       if(target.status==='closed'&&filter!=='closed')filter='closed'
-      else if(target.status==='open'&&filter==='closed')filter='open'
+      else if(target.status==='open'&&filter==='closed')filter=target.ownerId?'open':'waiting'
     }
   }
   navigate('desk')
@@ -1998,7 +2035,24 @@ function applyToolsRender(mod){
   mod.render(page,{
     state:safeState,act,openChat,navigate,view,chatId:isWaReady()?chatId:null,
     openDesk:(nextFilter='open')=>{
-      filter=['open','waiting','unanswered','mine','whatsapp','all_active','closed'].includes(nextFilter)?nextFilter:'open'
+      if(nextFilter==='waiting'){
+        filter='waiting';scopedFilter='all'
+      }else if(nextFilter==='closed'){
+        filter='closed';scopedFilter='all'
+      }else if(nextFilter==='all'||nextFilter==='whatsapp'){
+        filter='all';scopedFilter='all'
+        if(!waStore.loaded&&!waStore.loadingAll&&waStore.supported)void loadWaContacts(false)
+      }else if(nextFilter==='all_active'){
+        filter='open';showOthers=true;scopedFilter='all'
+      }else if(nextFilter==='unanswered'){
+        const hasMyUnanswered=(state?.chats||[]).some(c=>c.status==='open'&&c.ownerId===state?.me?.id&&isChatAwaiting(c))
+        const hasQueueUnanswered=(state?.chats||[]).some(c=>c.status==='open'&&!c.ownerId&&isChatAwaiting(c))
+        filter=!hasMyUnanswered&&hasQueueUnanswered?'waiting':'open'
+        scopedFilter='unanswered'
+      }else{
+        filter='open';scopedFilter='all'
+        if(nextFilter==='mine')showOthers=false
+      }
       navigate('desk')
     },
     openNew:()=>{
@@ -2059,12 +2113,19 @@ function render(editing=false){
   if(qHead){
     const startBtn=qHead.querySelector('[data-do="start"]')
     if(startBtn)startBtn.disabled=!ready
-    let eye=qHead.querySelector('[data-do="archive"]')
-    if(ready && hasArchiveContract(state)){
+    qHead.querySelector('[data-do="archive"]')?.remove()
+    let eye=qHead.querySelector('[data-do="toggleOthers"]')
+    if(ready){
+      const eyeLabel=showOthers?'Ocultar atendimentos de outros funcionários':'Mostrar atendimentos de outros funcionários'
       if(!eye){
         const tmp=document.createElement('div')
-        tmp.innerHTML=btn('archive',iconSvg('eye'),'','icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"')
+        tmp.innerHTML=btn('toggleOthers',iconSvg('eye'),'','icon-btn eye-toggle'+(showOthers?' is-on':''),`id="btn-eye-others" ${pressed(showOthers)} aria-label="${esc(eyeLabel)}" title="${esc(eyeLabel)} (Alt+O)"`)
         qHead.insertBefore(tmp.firstElementChild,startBtn)
+      }else{
+        eye.classList.toggle('is-on',showOthers)
+        eye.setAttribute('aria-pressed',String(showOthers))
+        eye.setAttribute('aria-label',eyeLabel)
+        eye.title=eyeLabel+' (Alt+O)'
       }
     }else eye?.remove()
   }
@@ -2084,6 +2145,25 @@ function render(editing=false){
     renderToolsPage(n)
   }else management()
 }
+function sectorColorClass(secId){
+  if(secId==='triagem')return 'qt-triagem'
+  if(secId==='notas')return 'qt-notas'
+  if(secId==='protesto')return 'qt-protesto'
+  let h=0
+  const s=String(secId||'')
+  for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0
+  return 'qt-p'+(h%4)
+}
+function queueTagHtml(secId,prefix=''){
+  const label=sectorLabel(secId)
+  const text=prefix?`${prefix} · ${label}`:label
+  return `<span class="queue-tag ${sectorColorClass(secId)}" data-queue-sector="${esc(secId||'triagem')}"><span class="qt-dot" aria-hidden="true"></span>${esc(text)}</span>`
+}
+function closedOwnerId(c){
+  const list=Array.isArray(c?.protocols)?c.protocols:[]
+  for(let i=list.length-1;i>=0;i--)if(list[i]?.closedAt&&list[i]?.ownerId)return list[i].ownerId
+  return c?.ownerId||null
+}
 function pendingBadge(c){
   if(c.status!=='open'||c.ownerId||!c.transferPending)return ''
   if(c.pendingOwnerId===state.me.id)return '<span class="pend-pill mine">Aceite pendente · para você</span>'
@@ -2095,16 +2175,69 @@ function priorityBadge(c){
   if(c.priority==='legal')return '<span class="prio-pill legal">Prioridade legal</span>'
   return ''
 }
-function waitBadge(c){
-  if(c.status!=='open')return ''
-  if(isChatAwaiting(c)){
-    const since=chatWaitingSince(c)||c.updatedAt||c.createdAt||Date.now()
+function waitBadge(c,forceWaiting=false){
+  if(c.status&&c.status!=='open')return ''
+  if(forceWaiting||isChatAwaiting(c)||!c.ownerId){
+    const since=chatWaitingSince(c)||c.createdAt||c.updatedAt||Date.now()
     const diff=Math.max(0,Date.now()-since)
     const sev=diff>=30*60000?' danger':diff>=15*60000?' warn':''
-    return `<span class="wait-pill${sev}" data-wait-since="${since}">Aguardando · ${formatWaitDuration(diff)}</span>`
+    const label=forceWaiting?'Em aguardo':'Aguardando'
+    return `<span class="wait-pill${sev}" data-wait-since="${since}">${label} · ${formatWaitDuration(diff)}</span>`
   }
   if(c.ownerId)return '<span class="wait-pill calm">Aguardando cliente</span>'
   return ''
+}
+function ensureOthersBanner(){
+  let bar=$('#others-banner')
+  if(!isWaReady()||!showOthers){
+    bar?.remove()
+    return
+  }
+  if(!bar){
+    bar=document.createElement('div')
+    bar.id='others-banner'
+    bar.className='others-banner'
+    bar.setAttribute('role','status')
+    $('#filters')?.after(bar)
+  }
+  const html=`<span class="others-banner-text">${iconSvg('eye',14)}<span>Mostrando atendimentos de outros funcionários</span></span>${btn('toggleOthers','Ocultar','','ghost-sm')}`
+  if(bar.dataset.key!==html){
+    bar.innerHTML=html
+    bar.dataset.key=html
+  }
+}
+function ensureQueueTags(waitingItems=[]){
+  let box=$('#queue-tags')
+  if(!isWaReady()||filter!=='waiting'){
+    box?.remove()
+    return
+  }
+  if(!box){
+    box=document.createElement('div')
+    box.id='queue-tags'
+    box.className='queue-tags-bar'
+    box.setAttribute('role','group')
+    box.setAttribute('aria-label','Etiquetas de filas')
+    ;($('#others-banner')||$('#filters'))?.after(box)
+  }
+  const counts=new Map()
+  for(const it of waitingItems){
+    const sid=it.sector||'triagem'
+    counts.set(sid,(counts.get(sid)||0)+1)
+  }
+  const allowed=showOthers||admin()?sectorList():sectorList().filter(s=>userHasSector(state.me,s.id)||counts.has(s.id))
+  const total=waitingItems.length
+  const allBtn=`<button type="button" class="queue-tag-btn qt-all${!qSector?' is-on':''}" data-do="queueTag" data-id="" ${pressed(!qSector)}><span>Todas as filas</span><span class="qt-count">${total}</span></button>`
+  const sectorBtns=allowed.map(s=>{
+    const cnt=counts.get(s.id)||0
+    const on=qSector===s.id
+    return `<button type="button" class="queue-tag-btn ${sectorColorClass(s.id)}${on?' is-on':''}${cnt===0?' is-empty':''}" data-do="queueTag" data-id="${esc(s.id)}" ${pressed(on)}><span class="qt-dot" aria-hidden="true"></span><span>${esc(s.label)}</span><span class="qt-count">${cnt}</span></button>`
+  }).join('')
+  const html=allBtn+sectorBtns
+  if(box.dataset.key!==html){
+    box.innerHTML=html
+    box.dataset.key=html
+  }
 }
 function ensureWaSyncBar(){
   let bar=$('#wa-sync-bar')
@@ -2129,7 +2262,7 @@ function ensureWaSyncBar(){
 }
 function ensureWaAllBar(){
   let box=$('#wa-all-bar')
-  if(!isWaReady()||!hasArchiveContract(state)||!waStore.supported){
+  if(!isWaReady()||filter!=='all'||!hasArchiveContract(state)||!waStore.supported){
     box?.remove()
     return
   }
@@ -2137,7 +2270,7 @@ function ensureWaAllBar(){
     box=document.createElement('div')
     box.id='wa-all-bar'
     box.className='wa-all-bar'
-    $('#queue>.row')?.after(box)
+    ;($('#q-subfilters')||$('#wa-quick-filters')||$('#others-banner')||$('#filters'))?.after(box)
   }
   const totalHint=Number(state?.wa?.syncedChats||0)
   const loadedCount=waStore.contacts.length
@@ -2145,7 +2278,6 @@ function ensureWaAllBar(){
   const meta=waStore.loadingAll
     ? `<span class="wa-all-meta"><span class="wa-spinner" aria-hidden="true"></span>${loadedCount}${totalHint>loadedCount?'/'+totalHint:''}</span>`
     : (waStore.loaded&&loadedCount>0?`<span class="wa-all-meta">${loadedCount}${waStore.more?'+':''}</span>`:'')
-  const activeCls=filter==='whatsapp'?' is-active':''
   const availLabel=loadedCount===1
     ? '1 conversa disponível no histórico sincronizado'
     : `${loadedCount} conversas disponíveis no histórico sincronizado`
@@ -2160,15 +2292,20 @@ function ensureWaAllBar(){
         </div>
         <div class="wa-progress-track${pct?'':' is-indeterminate'}"><span class="wa-progress-fill" style="width:${pct||35}%"></span></div>
       </div>`
-    : (waStore.loadedAll&&filter==='whatsapp'
+    : (waStore.loadedAll
       ? `<div class="wa-all-done" role="status"><strong>${loadedCount>0?availLabel:'0 conversas disponíveis no histórico sincronizado'}</strong><small class="wa-partial-hint">${partialHint}</small></div>`
       : '')
-  const html=`<button type="button" id="btn-all-conversations" class="wa-all-btn primary${activeCls}" data-do="loadAllConversations" ${pressed(filter==='whatsapp')} ${waStore.loadingAll?'disabled':''} title="Carregar conversas disponíveis sincronizadas do WhatsApp (Alt+A)">
-      <span class="wa-all-btn-label">${iconSvg('messages',16)}<span>Todas as conversas</span></span>${meta}
-    </button>${progHtml}`
+  const showLoadBtn=waStore.more||!waStore.loaded||waStore.loadingAll
+  const btnHtml=showLoadBtn
+    ? `<button type="button" id="btn-all-conversations" class="wa-all-btn primary" data-do="loadAllConversations" ${waStore.loadingAll?'disabled':''} title="Carregar todas as conversas sincronizadas do WhatsApp (Alt+A)">
+        <span class="wa-all-btn-label">${iconSvg('messages',15)}<span>Carregar todas do WhatsApp</span></span>${meta}
+      </button>`
+    : ''
+  const html=btnHtml+progHtml
   if(box.dataset.key!==html){
     box.innerHTML=html
     box.dataset.key=html
+    box.hidden=!html
   }
 }
 function ensureScopedFilters(itemsForCounts=[]){
@@ -2177,21 +2314,28 @@ function ensureScopedFilters(itemsForCounts=[]){
     box?.remove()
     return
   }
+  const anchor=$('#queue-tags')||$('#others-banner')||$('#filters')
   if(!box){
     box=document.createElement('div')
     box.id='wa-quick-filters'
     box.className='wa-quick-filters'
-    $('#filters')?.after(box)
+    anchor?.after(box)
+  }else if(anchor&&box.previousElementSibling!==anchor){
+    anchor.after(box)
   }
-  let unreadCnt=0,favCnt=0,pinCnt=0
+  const allowUnanswered=filter==='open'||filter==='waiting'
+  if(!allowUnanswered&&scopedFilter==='unanswered')scopedFilter='all'
+  let unreadCnt=0,unansCnt=0,favCnt=0,pinCnt=0
   for(const it of itemsForCounts){
     if(isUnread(it))unreadCnt++
+    if(allowUnanswered&&((Array.isArray(it?.messages)&&isChatAwaiting(it))||(it&&'awaitingReply' in it&&it.awaitingReply)))unansCnt++
     if(isFavorited(it))favCnt++
     if(isPinned(it))pinCnt++
   }
   const pills=[
     ['all','Todas',0,''],
     ['unread','Não lidas',unreadCnt,'Alt+U'],
+    ...(allowUnanswered?[['unanswered','Sem resposta',unansCnt,'']]:[]),
     ['favorites','Favoritas',favCnt,'Alt+S'],
     ['pinned','Fixadas',pinCnt,'Alt+P']
   ]
@@ -2213,28 +2357,31 @@ function ensureSubfilters(){
     box?.remove()
     return
   }
+  const anchor=$('#wa-quick-filters')||$('#queue-tags')||$('#others-banner')||$('#filters')
   if(!box){
     box=document.createElement('div')
     box.id='q-subfilters'
     box.className='q-subfilters'
-    ;($('#wa-quick-filters')||$('#filters'))?.after(box)
+    anchor?.after(box)
+  }else if(anchor&&box.previousElementSibling!==anchor){
+    anchor.after(box)
   }
-  if(filter==='whatsapp'){
+  if(filter==='all'){
     box.hidden=true
     return
   }
   box.hidden=false
   const sDict=sectorDict()
   if(qSector&&!(qSector in sDict))qSector=''
-  const showSector=admin()||userSectorIds(state.me).length>1
+  const showSector=filter!=='waiting'&&(admin()||showOthers||userSectorIds(state.me).length>1)
   const allServices=new Set(state.chats.map(c=>String(c.service||'').trim()).filter(Boolean))
   if(Array.isArray(state.allActive))for(const a of state.allActive)if(String(a.service||'').trim())allServices.add(String(a.service).trim())
   const services=[...allServices].sort((a,b)=>a.localeCompare(b,'pt-BR'))
   if(qService&&!services.includes(qService))qService=''
-  const sectorHtml=showSector?`<select id="q-sector" aria-label="Filtrar por setor">${options({'':'Setor',...sDict},qSector)}</select>`:''
+  const sectorHtml=showSector?`<select id="q-sector" aria-label="Filtrar por fila">${options({'':'Fila',...sDict},qSector)}</select>`:''
   const serviceHtml=`<select id="q-service" aria-label="Filtrar por assunto">${options({'':'Assunto',...Object.fromEntries(services.map(s=>[s,s]))},qService)}</select>`
-  const prioHtml=`<select id="q-priority" aria-label="Filtrar por prioridade">${options({'':'Prioridade',urgent:'Urgente',legal:'Prioridade legal',normal:'Normal'},qPriority)}</select>`
-  const sortHtml=btn('toggleSort',qSort==='wait'?'Mais tempo esperando':'Mais recentes','','q-sort-btn',pressed(qSort==='wait'))
+  const prioHtml=filter==='closed'?'':`<select id="q-priority" aria-label="Filtrar por prioridade">${options({'':'Prioridade',urgent:'Urgente',legal:'Prioridade legal',normal:'Normal'},qPriority)}</select>`
+  const sortHtml=filter==='closed'?'':btn('toggleSort',qSort==='wait'?'Mais tempo esperando':'Mais recentes','','q-sort-btn',pressed(qSort==='wait'))
   const nextHtml=sectorHtml+serviceHtml+prioHtml+sortHtml
   if(box.dataset.key!==nextHtml){
     box.innerHTML=nextHtml
@@ -2260,19 +2407,43 @@ function convTopLineHtml(title,ts,pinned,fav,unread,alias='',q=''){
 }
 function waContactRowHtml(wc,q=''){
   const linked=state?.chats.find(x=>(wc.chatId&&x.id===wc.chatId)||x.phone===wc.phone)||null
-  const isSelected=(linked&&linked.id===chatId)||(!linked&&waContactView?.phone===wc.phone)
+  const activeItem=allActiveSource().find(a=>a.phone===wc.phone)||null
+  const isOtherActive=!!activeItem&&isActiveItemWithOther(activeItem)
+  const isPrivateLocked=isOtherActive&&!activeItem.canOpen&&!admin()
+  const isSelected=(linked&&linked.id===chatId)||(activeItem&&privateChatView?.id===activeItem.id)||(!linked&&!activeItem&&waContactView?.phone===wc.phone)
   const key=convKeyOf(wc)
   const disp=contactDisplay(wc)
   const pinned=isPinned(wc),fav=isFavorited(wc),unread=isUnread(wc)
-  const badge=linked||wc.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">WhatsApp</span>'
+  let badges=''
+  if(isOtherActive){
+    const ownerLabel=activeItem.ownerName||(activeItem.transferPending&&activeItem.pendingOwnerName?activeItem.pendingOwnerName:'outro atendente')
+    const ownerPill=isPrivateLocked
+      ? `<span class="priv-pill">${iconSvg('lock',11)} Com ${esc(ownerLabel)}</span>`
+      : `<span class="other-pill">${iconSvg('eye',11)} Com ${esc(ownerLabel)}</span>`
+    badges=queueTagHtml(activeItem.sector)+ownerPill
+  }else if(linked&&linked.status==='open'){
+    if(linked.ownerId===state.me.id)badges=queueTagHtml(linked.sector)+'<span class="status-pill on">Em atendimento · Você</span>'
+    else badges=queueTagHtml(linked.sector,'Fila')+'<span class="wait-pill">Em aguardo</span>'
+  }else if(linked&&linked.status==='closed'){
+    badges=queueTagHtml(linked.sector)+'<span class="closed-pill">Encerrado</span>'
+  }else if(wc.chatId){
+    badges='<span class="status-pill on">No sistema</span>'
+  }else{
+    badges='<span class="tag-pill">WhatsApp</span>'
+  }
   const subPhone=disp.isSaved&&wc.phone?`<small class="mono">${q?highlightEsc(wc.phone,q):esc(wc.phone)}</small>`:''
-  const previewHtml=wc.preview?`<small class="conv-preview">${esc(wc.preview)}</small>`:''
+  const previewHtml=!isPrivateLocked&&wc.preview?`<small class="conv-preview">${esc(wc.preview)}</small>`:''
+  const clickCmd=isPrivateLocked?'openActiveItem':(linked?'chat':'openWaContact')
+  const clickId=isPrivateLocked?activeItem.id:(linked?linked.id:wc.phone)
+  const avatarPayload=isPrivateLocked
+    ? {id:'',name:wc.name,savedName:wc.savedName,profileName:wc.profileName,username:wc.username,phone:wc.phone,noPhoto:true}
+    : {id:linked?.id||'',name:wc.name,savedName:wc.savedName,profileName:wc.profileName,username:wc.username,phone:wc.phone}
   return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
-    <button type="button" class="row conv-main wa-contact-row" data-do="openWaContact" data-id="${esc(wc.phone)}" data-name="${esc(disp.primary)}" ${pressed(isSelected)}>
-      ${avatarHtml({id:linked?.id||'',name:wc.name,savedName:wc.savedName,profileName:wc.profileName,username:wc.username,phone:wc.phone})}
+    <button type="button" class="row conv-main wa-contact-row${isPrivateLocked?' is-private':''}" data-do="${clickCmd}" data-id="${esc(clickId)}" data-name="${esc(disp.primary)}" ${pressed(isSelected)}>
+      ${avatarHtml(avatarPayload)}
       <span class="summary">${convTopLineHtml(disp.primary,wc.lastAt,pinned,fav,unread,disp.secondary,q)}
       ${subPhone}
-      <span class="q-badges">${badge}</span>
+      <span class="q-badges">${badges}</span>
       ${previewHtml}</span>
     </button>
     ${convRowActionsHtml(key,pinned,fav,unread)}
@@ -2301,7 +2472,7 @@ function collectSearchMessages(qRaw){
   if(!qRaw||!state)return []
   const out=[],seenIds=new Set(),seenSig=new Set()
   const add=m=>{
-    if(!m||!m.phone||m.direction==='note'||m.deletedAt||!m.text||isPhonePrivateToOther(m.phone))return
+    if(!m||!m.phone||m.direction==='note'||m.deletedAt||!m.text||isPhonePrivateToOther(m.phone)||(!showOthers&&isPhoneWithOther(m.phone)))return
     if(!findAccentInsensitiveRanges(m.text,qRaw).length)return
     if(scopedFilter!=='all'&&!matchesScopedFilter({phone:m.phone,id:m.chatId||''}))return
     const idKey=m.id?`${m.phone}|${m.id}`:''
@@ -2316,6 +2487,7 @@ function collectSearchMessages(qRaw){
   }
   for(const c of state.chats){
     if(isPrivateToOther(c)&&!admin())continue
+    if(!showOthers&&isActiveItemWithOther(c))continue
     if(qSector&&c.sector!==qSector)continue
     if(qService&&String(c.service||'').trim()!==qService)continue
     if(qPriority&&(c.priority||'normal')!==qPriority)continue
@@ -2350,6 +2522,8 @@ function renderSearchMoreButton(qRaw){
 }
 function renderOfflineGateQueue(){
   const info=waUnavailableInfo(state?.wa)
+  $('#others-banner')?.remove()
+  $('#queue-tags')?.remove()
   $('#wa-all-bar')?.remove()
   $('#wa-quick-filters')?.remove()
   $('#q-subfilters')?.remove()
@@ -2384,16 +2558,17 @@ function renderOfflineGateThread(){
   updateScrollBottomBtn()
 }
 function filteredWaContacts(qRaw){
-  if(!qRaw)return waStore.contacts
+  const hiddenByOthers=phone=>!showOthers&&isPhoneWithOther(phone)
+  if(!qRaw)return waStore.contacts.filter(wc=>wc?.phone&&!hiddenByOthers(wc.phone))
   const byPhone=new Map()
   if(waSearchStore.query===qRaw){
     for(const wc of waSearchStore.contacts){
-      if(!wc?.phone||isPhonePrivateToOther(wc.phone))continue
+      if(!wc?.phone||isPhonePrivateToOther(wc.phone)||hiddenByOthers(wc.phone))continue
       byPhone.set(wc.phone,wc)
     }
   }
   for(const wc of waStore.contacts){
-    if(!wc?.phone||byPhone.has(wc.phone)||isPhonePrivateToOther(wc.phone))continue
+    if(!wc?.phone||byPhone.has(wc.phone)||isPhonePrivateToOther(wc.phone)||hiddenByOthers(wc.phone))continue
     const linked=state?.chats.find(c=>c.phone===wc.phone)
     if(contactMatchesQuery(wc,qRaw)||(linked&&contactMatchesQuery(linked,qRaw))){
       byPhone.set(wc.phone,wc)
@@ -2401,70 +2576,231 @@ function filteredWaContacts(qRaw){
   }
   return [...byPhone.values()]
 }
+function chatRowHtml(c,{inQueue=false,closed=false,showOwner=false,qRaw=''}={}){
+  const m=(c.messages||[]).at(-1)
+  const key=convKeyOf(c)
+  const disp=contactDisplay(c)
+  const pinned=isPinned(c),fav=isFavorited(c),unread=isUnread(c)
+  const isSelected=c.id===chatId
+  const qTag=queueTagHtml(c.sector,inQueue?'Fila':'')
+  const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
+  const prio=closed?'':priorityBadge(c)
+  const wait=closed?'':waitBadge(c,inQueue)
+  const pend=closed?'':pendingBadge(c)
+  let statePill=''
+  if(closed){
+    statePill='<span class="closed-pill">Encerrado</span>'
+  }else if(showOwner&&c.ownerId){
+    statePill=c.ownerId===state.me.id
+      ? '<span class="status-pill on">Com você</span>'
+      : `<span class="other-pill">${iconSvg('eye',11)} Com ${esc(user(c.ownerId))}</span>`
+  }
+  const badges=qTag+statePill+prio+wait+pend+svc
+  const finId=closed?closedOwnerId(c):null
+  const metaParts=[]
+  if(c.protocol)metaParts.push(c.protocol)
+  if(closed)metaParts.push(finId?'Finalizado por '+user(finId):'Finalizado')
+  else if(inQueue)metaParts.push(c.transferPending?'Aguardando aceite':'Em aguardo na fila')
+  else metaParts.push(user(c.ownerId))
+  const preview=m?.deletedAt?'Mensagem apagada':m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone
+  return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
+    ${btn('chat',`${avatarHtml(c)}<span class="summary">${convTopLineHtml(disp.primary,c.updatedAt,pinned,fav,unread,disp.secondary,qRaw)}
+      <small class="conv-meta-line">${esc(metaParts.join(' · '))}</small>
+      <span class="q-badges">${badges}</span>
+      <small class="conv-preview">${typing(c)||esc(preview)}</small></span>`,c.id,'row conv-main',pressed(isSelected))}
+    ${convRowActionsHtml(key,pinned,fav,unread)}
+  </div>`
+}
+function activeItemRowHtml(a,{inQueue=false,qRaw=''}={}){
+  const isSelected=(a.id===chatId)||(privateChatView?.id===a.id)
+  const key=convKeyOf(a)
+  const disp=contactDisplay(a)
+  const pinned=isPinned(a),fav=isFavorited(a),unread=isUnread(a)
+  const qTag=queueTagHtml(a.sector,inQueue?'Fila':'')
+  const prio=priorityBadge(a)
+  const svc=typeof a.service==='string'&&a.service.trim()?`<span class="svc-pill">${esc(a.service.trim())}</span>`:''
+  let statusBadge=''
+  if(a.ownerId&&a.ownerId!==state.me.id){
+    const label=a.ownerName||'outro atendente'
+    statusBadge=a.canOpen||admin()
+      ? `<span class="other-pill">${iconSvg('eye',11)} Com ${esc(label)}</span>`
+      : `<span class="priv-pill">${iconSvg('lock',11)} Com ${esc(label)}</span>`
+  }else if(a.ownerId===state.me.id){
+    statusBadge='<span class="status-pill on">Com você</span>'
+  }else if(a.transferPending){
+    statusBadge=`<span class="pend-pill${a.pendingOwnerId===state.me.id?' mine':''}">Aguardando aceite · ${esc(a.pendingOwnerName||'Fila')}</span>`
+  }
+  let waitHtml=''
+  if(inQueue||(a.awaitingReply&&a.waitingSince)){
+    const since=a.waitingSince||a.updatedAt||Date.now()
+    const diff=Math.max(0,Date.now()-since)
+    const sev=diff>=30*60000?' danger':diff>=15*60000?' warn':''
+    waitHtml=`<span class="wait-pill${sev}" data-wait-since="${since}">${inQueue?'Em aguardo':'Aguardando'} · ${formatWaitDuration(diff)}</span>`
+  }
+  const badges=qTag+statusBadge+prio+waitHtml+svc
+  const isLocked=!(a.canOpen||admin())
+  return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
+    <button type="button" class="row conv-main active-item-row${isLocked?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
+      ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,savedName:a.savedName,profileName:a.profileName,username:a.username,phone:a.phone,noPhoto:isLocked})}
+      <span class="summary">${convTopLineHtml(disp.primary,a.updatedAt,pinned,fav,unread,disp.secondary,qRaw)}
+      <small class="conv-meta-line">${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}</small>
+      <span class="q-badges">${badges}</span></span>
+    </button>
+    ${convRowActionsHtml(key,pinned,fav,unread)}
+  </div>`
+}
+function sortChatsByPrefs(items){
+  return sortPinnedFirst(items,(a,b)=>{
+    if(qSort==='wait'){
+      const dp=priorityRank(a.priority)-priorityRank(b.priority)
+      if(dp!==0)return dp
+      const wa=Array.isArray(a.messages)?chatWaitingSince(a):(a.waitingSince||null)
+      const wb=Array.isArray(b.messages)?chatWaitingSince(b):(b.waitingSince||null)
+      if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
+      if(wa!==null&&wb===null)return -1
+      if(wa===null&&wb!==null)return 1
+    }
+    return (b.updatedAt||0)-(a.updatedAt||0)
+  })
+}
 function queue(){
   ensureWaSyncBar()
   if(!isWaReady()){
     renderOfflineGateQueue()
     return
   }
-  ensureWaAllBar()
   searchMessageMap.clear()
   const qRaw=$('#query').value.trim()
-  const qVal=foldText(qRaw)
-  const groups={open:'Abertas',waiting:'Fila',unanswered:'Sem resposta',mine:'Minhas'}
-  if(hasArchiveContract(state))groups.whatsapp='WhatsApp'
-  groups.all_active='Todos atuais'
-  groups.closed='Encerradas'
+  const groups={open:'Abertas',waiting:'Filas',closed:'Encerradas',all:'Todas'}
   if(!(filter in groups))filter='open'
 
-  const base=state.chats.filter(c=>
-    (!qRaw||contactMatchesQuery(c,qRaw)||(!waSearchStore.hasMessagesContract&&results&&results.has(c.id)))&&
-    (!qSector||c.sector===qSector)&&
-    (!qService||String(c.service||'').trim()===qService)&&
-    (!qPriority||(c.priority||'normal')===qPriority)
-  )
-  const list=id=>base.filter(c=>{
-    if(id==='closed')return c.status==='closed'
-    if(c.status!=='open')return false
-    if(isPrivateToOther(c))return false
-    if(id==='open')return true
-    if(id==='waiting')return !c.ownerId
-    if(id==='unanswered')return isChatAwaiting(c)
-    if(id==='mine')return c.ownerId===state.me.id||(c.transferPending&&c.pendingOwnerId===state.me.id)
-    return true
-  })
-  const activeFiltered=allActiveSource().filter(a=>{
-    if(qSector&&a.sector!==qSector)return false
-    if(qService&&String(a.service||'').trim()!==qService)return false
-    if(qPriority&&(a.priority||'normal')!==qPriority)return false
-    if(qRaw&&!contactMatchesQuery(a,qRaw))return false
-    return true
-  })
-  const waContactsShown=filteredWaContacts(qRaw)
+  const matchesMeta=(item,{ignoreSector=false}={})=>
+    (ignoreSector||!qSector||item.sector===qSector)&&
+    (!qService||String(item.service||'').trim()===qService)&&
+    (!qPriority||(item.priority||'normal')===qPriority)
+
+  const matchesChatQuery=c=>!qRaw||contactMatchesQuery(c,qRaw)||(!waSearchStore.hasMessagesContract&&results&&results.has(c.id))
+  const matchesActiveQuery=a=>!qRaw||contactMatchesQuery(a,qRaw)
+
+  const chatById=new Map(state.chats.map(c=>[c.id,c]))
+  const allActive=allActiveSource()
+
+  // 1) Abertas: por padrão só protocolos abertos pelo usuário logado; com olhinho ligado, inclui também os de outros funcionários.
+  const openItems=[]
+  const openSeen=new Set()
+  for(const c of state.chats){
+    if(c.status!=='open'||!c.ownerId)continue
+    if(!showOthers&&c.ownerId!==state.me.id)continue
+    if(!matchesMeta(c)||!matchesChatQuery(c))continue
+    openSeen.add(c.id)
+    openItems.push({kind:'chat',item:c})
+  }
+  if(showOthers){
+    for(const a of allActive){
+      if(!a.ownerId||openSeen.has(a.id))continue
+      if(!matchesMeta(a)||!matchesActiveQuery(a))continue
+      const full=chatById.get(a.id)
+      openSeen.add(a.id)
+      openItems.push(full?{kind:'chat',item:full}:{kind:'active',item:a})
+    }
+  }
+
+  // 2) Filas: SOMENTE quem está em aguardo (!ownerId).
+  const waitingAllSectors=[]
+  const waitingSeen=new Set()
+  for(const c of state.chats){
+    if(c.status!=='open'||c.ownerId)continue
+    if(!showOthers&&c.pendingOwnerId&&c.pendingOwnerId!==state.me.id)continue
+    if(!matchesMeta(c,{ignoreSector:true})||!matchesChatQuery(c))continue
+    waitingSeen.add(c.id)
+    waitingAllSectors.push({kind:'chat',item:c})
+  }
+  if(showOthers){
+    for(const a of allActive){
+      if(a.ownerId||waitingSeen.has(a.id))continue
+      if(!matchesMeta(a,{ignoreSector:true})||!matchesActiveQuery(a))continue
+      const full=chatById.get(a.id)
+      waitingSeen.add(a.id)
+      waitingAllSectors.push(full?{kind:'chat',item:full}:{kind:'active',item:a})
+    }
+  }
+  const waitingItems=waitingAllSectors.filter(e=>!qSector||e.item.sector===qSector)
+
+  // 3) Encerradas: protocolos finalizados.
+  const closedItems=state.chats
+    .filter(c=>c.status==='closed'&&matchesMeta(c)&&matchesChatQuery(c))
+    .map(c=>({kind:'chat',item:c}))
+
+  // 4) Todas: todas as conversas do WhatsApp (+ conversas do sistema); com olhinho ligado inclui também atendimentos com outros funcionários.
+  const activeByPhone=new Map(allActive.map(a=>[a.phone,a]))
+  const allMap=new Map()
+  for(const wc of filteredWaContacts(qRaw)){
+    if(!wc?.phone)continue
+    const act=activeByPhone.get(wc.phone)
+    if(!showOthers&&act&&isActiveItemWithOther(act))continue
+    allMap.set(wc.phone,wc)
+  }
+  for(const c of state.chats){
+    if(!c?.phone||!matchesChatQuery(c))continue
+    if(!showOthers&&c.status==='open'&&isActiveItemWithOther(c))continue
+    if(!allMap.has(c.phone)){
+      const lastMsg=(c.messages||[]).at(-1)
+      allMap.set(c.phone,{
+        phone:c.phone,name:c.name,
+        ...('savedName' in c||'profileName' in c||'username' in c?{savedName:c.savedName??null,profileName:c.profileName??null,username:c.username??null}:{}),
+        chatId:c.id,lastAt:c.updatedAt||c.createdAt||0,
+        preview:lastMsg?.deletedAt?'Mensagem apagada':(lastMsg?.direction==='note'?'':lastMsg?.text||lastMsg?.media?.name||'')
+      })
+    }
+  }
+  if(showOthers){
+    for(const a of allActive){
+      if(!a?.phone||!matchesActiveQuery(a))continue
+      if(!allMap.has(a.phone)){
+        allMap.set(a.phone,{
+          phone:a.phone,name:a.name,
+          ...('savedName' in a||'profileName' in a||'username' in a?{savedName:a.savedName??null,profileName:a.profileName??null,username:a.username??null}:{}),
+          chatId:a.id,lastAt:a.updatedAt||0,preview:''
+        })
+      }
+    }
+  }
+  const allWaContacts=[...allMap.values()]
 
   const countFor=id=>{
-    if(id==='whatsapp')return waContactsShown.length>0?' '+waContactsShown.length:''
-    if(id==='all_active')return ' '+activeFiltered.length
-    return ' '+list(id).length
+    if(id==='open')return openItems.length
+    if(id==='waiting')return waitingItems.length
+    if(id==='closed')return closedItems.length
+    return allWaContacts.length
   }
-  $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+countFor(id),id,'',pressed(filter===id))).join('')
+  $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>{
+    const cnt=countFor(id)
+    const badge=id==='all'&&cnt===0&&!waStore.loaded?'':`<span class="tab-count">${cnt}${id==='all'&&waStore.more&&!qRaw?'+':''}</span>`
+    return btn('filter',`<span class="tab-label">${label}</span>${badge}`,id,'tab-btn',pressed(filter===id))
+  }).join('')
 
-  const currentScopeSource=filter==='whatsapp'?waContactsShown:(filter==='all_active'?activeFiltered:list(filter))
+  ensureOthersBanner()
+  ensureQueueTags(waitingAllSectors.map(e=>e.item))
+
+  const currentScopeSource=filter==='all'
+    ? allWaContacts
+    : (filter==='open'?openItems:(filter==='waiting'?waitingItems:closedItems)).map(e=>e.item)
   ensureScopedFilters(currentScopeSource)
   ensureSubfilters()
+  ensureWaAllBar()
 
-  if(filter==='whatsapp'){
-    const scopedWa=sortPinnedFirst(waContactsShown.filter(matchesScopedFilter),(a,b)=>(Number(b.lastAt)||0)-(Number(a.lastAt)||0))
+  if(filter==='all'){
+    const scopedWa=sortPinnedFirst(allWaContacts.filter(matchesScopedFilter),(a,b)=>(Number(b.lastAt)||0)-(Number(a.lastAt)||0))
     const msgBlock=renderSearchMessagesBlock(qRaw)
     const searchMoreHtml=renderSearchMoreButton(qRaw)
     if(!scopedWa.length&&!msgBlock){
       $('#list').innerHTML=waStore.loading||waStore.loadingAll||(qRaw&&waSearchStore.loading)
-        ? empty(qRaw?'Buscando contatos e mensagens…':'Carregando conversas sincronizadas do WhatsApp…')
+        ? empty(qRaw?'Buscando contatos e mensagens…':'Carregando conversas do WhatsApp…')
         : (qRaw&&waSearchStore.error)
           ? empty(esc(waSearchStore.error))
           : waStore.error
             ? empty(esc(waStore.error))
-            : empty(scopedFilter!=='all'?'Nenhuma conversa sincronizada corresponde a este filtro.':(qRaw?'Nenhum contato ou mensagem encontrado.':`Nenhuma conversa disponível no histórico sincronizado. Se o histórico parecer parcial, ${admin()?'desconecte e pareie o aparelho novamente em Configurações':'solicite à administração para parear o aparelho novamente'}.`))
+            : empty(scopedFilter!=='all'?'Nenhuma conversa corresponde a este filtro.':(qRaw?'Nenhum contato ou mensagem encontrado.':`Nenhuma conversa disponível no histórico sincronizado. Se o histórico parecer parcial, ${admin()?'desconecte e pareie o aparelho novamente em Configurações':'solicite à administração para parear o aparelho novamente'}.`))
     }else{
       const contactsBlock=scopedWa.length
         ? (qRaw?`<div class="list-section-head">Contatos <span class="section-count">${scopedWa.length}</span></div>`:'')+scopedWa.map(wc=>waContactRowHtml(wc,qRaw)).join('')
@@ -2477,101 +2813,42 @@ function queue(){
     return
   }
 
-  if(filter==='all_active'){
-    const scopedActive=activeFiltered.filter(matchesScopedFilter)
-    const sorted=sortPinnedFirst(scopedActive,(a,b)=>{
-      if(qSort==='wait'){
-        const dp=priorityRank(a.priority)-priorityRank(b.priority)
-        if(dp!==0)return dp
-        const wa=a.waitingSince||null,wb=b.waitingSince||null
-        if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
-        if(wa!==null&&wb===null)return -1
-        if(wa===null&&wb!==null)return 1
-      }
-      return (b.updatedAt||0)-(a.updatedAt||0)
-    })
-    const activeHtml=sorted.map(a=>{
-      const isSelected=(a.id===chatId)||(privateChatView?.id===a.id)
-      const key=convKeyOf(a)
-      const disp=contactDisplay(a)
-      const pinned=isPinned(a),fav=isFavorited(a),unread=isUnread(a)
-      const prio=priorityBadge(a)
-      const svc=typeof a.service==='string'&&a.service.trim()?`<span class="svc-pill">${esc(a.service.trim())}</span>`:''
-      let statusBadge=''
-      if(a.privateToOther)statusBadge=`<span class="priv-pill">${iconSvg('lock',11)} Com ${esc(a.ownerName||'outro atendente')}</span>`
-      else if(a.ownerId===state.me.id)statusBadge='<span class="status-pill on">Com você</span>'
-      else if(a.transferPending)statusBadge=`<span class="pend-pill${a.pendingOwnerId===state.me.id?' mine':''}">Aguardando aceite · ${esc(a.pendingOwnerName||'Fila')}</span>`
-      else statusBadge='<span class="tag-pill">Na fila</span>'
-      let waitHtml=''
-      if(a.awaitingReply&&a.waitingSince){
-        const diff=Math.max(0,Date.now()-a.waitingSince)
-        const sev=diff>=30*60000?' danger':diff>=15*60000?' warn':''
-        waitHtml=`<span class="wait-pill${sev}" data-wait-since="${a.waitingSince}">Aguardando · ${formatWaitDuration(diff)}</span>`
-      }
-      const badges=statusBadge+prio+waitHtml+svc
-      return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
-        <button type="button" class="row conv-main active-item-row${a.privateToOther?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
-          ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,savedName:a.savedName,profileName:a.profileName,username:a.username,phone:a.phone,noPhoto:!(a.canOpen||admin())})}
-          <span class="summary">${convTopLineHtml(disp.primary,a.updatedAt,pinned,fav,unread,disp.secondary,qRaw)}
-          <small>${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}</small>
-          <span class="q-badges">${badges}</span></span>
-        </button>
-        ${convRowActionsHtml(key,pinned,fav,unread)}
-      </div>`
-    }).join('')
-    const activePhones=new Set(sorted.map(a=>a.phone))
-    const extraWa=qRaw&&hasArchiveContract(state)&&waSearchStore.query===qRaw?waSearchStore.contacts.filter(wc=>!activePhones.has(wc.phone)&&matchesScopedFilter(wc)):[]
-    const waExtraHtml=extraWa.length?`<div class="list-section-head">Contatos do WhatsApp</div>`+extraWa.map(wc=>waContactRowHtml(wc,qRaw)).join(''):''
-    const contactsBlock=activeHtml?(qRaw?`<div class="list-section-head">Contatos</div>`:'')+activeHtml:''
-    const msgBlock=renderSearchMessagesBlock(qRaw)
-    const searchMoreHtml=renderSearchMoreButton(qRaw)
-    const loadingBanner=qRaw&&waSearchStore.loading?'<div class="search-loading-note">Buscando contatos e mensagens…</div>':''
-    $('#list').innerHTML=(contactsBlock+waExtraHtml+msgBlock+loadingBanner+searchMoreHtml)||empty(scopedFilter!=='all'?'Nenhum atendimento ativo neste filtro.':(qRaw?'Nenhum contato ou mensagem encontrado.':'Nenhum atendimento ativo no momento.'))
-    observeAvatars($('#list'))
-    return
-  }
+  const activeEntries=filter==='open'?openItems:(filter==='waiting'?waitingItems:closedItems)
+  const entryMap=new Map(activeEntries.map(e=>[e.item,e]))
+  const shownItems=sortChatsByPrefs(activeEntries.map(e=>e.item).filter(matchesScopedFilter))
+  const shownPhones=new Set(shownItems.map(x=>x.phone))
+  const extraWa=qRaw&&hasArchiveContract(state)&&waSearchStore.query===qRaw
+    ? waSearchStore.contacts.filter(wc=>wc?.phone&&!shownPhones.has(wc.phone)&&!isPhonePrivateToOther(wc.phone)&&(showOthers||!isPhoneWithOther(wc.phone))&&matchesScopedFilter(wc))
+    : []
 
-  const shown=sortPinnedFirst(list(filter).filter(matchesScopedFilter),(a,b)=>{
-    if(qSort==='wait'){
-      const dp=priorityRank(a.priority)-priorityRank(b.priority)
-      if(dp!==0)return dp
-      const wa=chatWaitingSince(a),wb=chatWaitingSince(b)
-      if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
-      if(wa!==null&&wb===null)return -1
-      if(wa===null&&wb!==null)return 1
-    }
-    return (b.updatedAt||0)-(a.updatedAt||0)
-  })
-  const shownPhones=new Set(shown.map(c=>c.phone))
-  const extraWa=qRaw&&hasArchiveContract(state)&&waSearchStore.query===qRaw?waSearchStore.contacts.filter(wc=>!shownPhones.has(wc.phone)&&matchesScopedFilter(wc)):[]
-  const chatsHtml=shown.map(c=>{
-    const m=c.messages.at(-1)
-    const key=convKeyOf(c)
-    const disp=contactDisplay(c)
-    const pinned=isPinned(c),fav=isFavorited(c),unread=isUnread(c)
-    const isSelected=c.id===chatId
-    const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
-    const prio=priorityBadge(c)
-    const wait=waitBadge(c)
-    const pend=pendingBadge(c)
-    const badges=prio+wait+pend+svc
-    const preview=m?.deletedAt?'Mensagem apagada':m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone
-    return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
-      ${btn('chat',`${avatarHtml(c)}<span class="summary">${convTopLineHtml(disp.primary,c.updatedAt,pinned,fav,unread,disp.secondary,qRaw)}
-        <small>${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>
-        ${badges?`<span class="q-badges">${badges}</span>`:''}
-        <small class="conv-preview">${typing(c)||esc(preview)}</small></span>`,c.id,'row conv-main',pressed(isSelected))}
-      ${convRowActionsHtml(key,pinned,fav,unread)}
-    </div>`
+  const rowsHtml=shownItems.map(it=>{
+    const entry=entryMap.get(it)
+    if(entry?.kind==='active')return activeItemRowHtml(it,{inQueue:filter==='waiting',qRaw})
+    return chatRowHtml(it,{inQueue:filter==='waiting',closed:filter==='closed',showOwner:showOthers&&filter==='open',qRaw})
   }).join('')
-  const contactsBlock=chatsHtml?(qRaw?`<div class="list-section-head">Contatos</div>`:'')+chatsHtml:''
+
+  const contactsBlock=rowsHtml?(qRaw?`<div class="list-section-head">Contatos</div>`:'')+rowsHtml:''
   const waExtraHtml=extraWa.length
     ? `<div class="list-section-head">Contatos do WhatsApp</div>`+extraWa.map(wc=>waContactRowHtml(wc,qRaw)).join('')
     : ''
   const msgBlock=renderSearchMessagesBlock(qRaw)
   const searchMoreHtml=renderSearchMoreButton(qRaw)
   const loadingBanner=qRaw&&waSearchStore.loading?'<div class="search-loading-note">Buscando contatos e mensagens…</div>':''
-  $('#list').innerHTML=(contactsBlock+waExtraHtml+msgBlock+loadingBanner+searchMoreHtml)||empty(scopedFilter!=='all'?'Nenhuma conversa corresponde a este filtro.':(qRaw?'Nenhum contato ou mensagem encontrado.':'Nenhuma conversa nesta lista.'))
+  const othersCountHint=!showOthers&&!qRaw&&filter==='open'
+    ? allActive.filter(a=>a.ownerId&&a.ownerId!==state.me.id).length
+    : 0
+  const emptyText=scopedFilter!=='all'
+    ? 'Nenhuma conversa corresponde a este filtro.'
+    : qRaw
+      ? 'Nenhum contato ou mensagem encontrado.'
+      : filter==='open'
+        ? (othersCountHint>0
+          ? `Você não tem protocolos abertos no momento. Há ${othersCountHint} com outros funcionários — clique no olhinho acima para visualizar.`
+          : 'Você não tem protocolos abertos no momento.')
+        : filter==='waiting'
+          ? (qSector?`Nenhuma conversa em aguardo na fila ${sectorLabel(qSector)}.`:'Nenhuma conversa em aguardo nas filas.')
+          : 'Nenhum protocolo encerrado.'
+  $('#list').innerHTML=(contactsBlock+waExtraHtml+msgBlock+loadingBanner+searchMoreHtml)||empty(emptyText)
   observeAvatars($('#list'))
 }
 function typing(c){return state.wa.typing?.includes(c.phone)?'<span class="typing">Digitando…</span>':''}
@@ -4087,7 +4364,27 @@ async function click(cmd,id,btnEl){
     case 'filter':
       if(!isWaReady())return
       filter=id
-      if(id==='whatsapp'&&!waStore.loaded&&!waStore.loadingAll&&waStore.supported)void loadWaContacts(false)
+      if((id==='closed'||id==='all')&&scopedFilter==='unanswered')scopedFilter='all'
+      if(id==='all'&&!waStore.loaded&&!waStore.loadingAll&&waStore.supported)void loadWaContacts(false)
+      return queue()
+    case 'toggleOthers':{
+      if(!isWaReady())return
+      showOthers=!showOthers
+      const eye=$('#btn-eye-others')
+      if(eye){
+        const eyeLabel=showOthers?'Ocultar atendimentos de outros funcionários':'Mostrar atendimentos de outros funcionários'
+        eye.classList.toggle('is-on',showOthers)
+        eye.setAttribute('aria-pressed',String(showOthers))
+        eye.setAttribute('aria-label',eyeLabel)
+        eye.title=eyeLabel+' (Alt+O)'
+      }
+      queue()
+      notice(showOthers?'Mostrando também atendimentos de outros funcionários':'Exibindo apenas seus atendimentos e filas')
+      return
+    }
+    case 'queueTag':
+      if(!isWaReady())return
+      qSector=!id||qSector===id?'':id
       return queue()
     case 'scopedFilter':
       if(!isWaReady())return
@@ -4095,7 +4392,7 @@ async function click(cmd,id,btnEl){
       return queue()
     case 'loadAllConversations':{
       if(!isWaReady()){notice('Conecte o WhatsApp para carregar todas as conversas.');return}
-      filter='whatsapp'
+      filter='all'
       const qInp=$('#query')
       if(qInp&&qInp.value){
         qInp.value=''
@@ -4975,6 +5272,7 @@ document.addEventListener('keydown',e=>{
     if(e.key==='ArrowUp'){e.preventDefault();stepConversationSelection(-1);return}
     const low=e.key.toLowerCase()
     if(low==='a'){e.preventDefault();click('loadAllConversations').catch(err=>notice(err.message));return}
+    if(low==='o'){e.preventDefault();click('toggleOthers');return}
     if(low==='u'){e.preventDefault();click('scopedFilter','unread');return}
     if(low==='s'){e.preventDefault();click('scopedFilter','favorites');return}
     if(low==='p'){e.preventDefault();click('scopedFilter','pinned');return}

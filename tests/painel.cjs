@@ -84,6 +84,7 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   await menu('desk')
   const phone='5511000000000'
   await channel.onMessage({phone,id:'in-1',name:'Teste <img>',text:'Olá <script>',media:{data:Buffer.from('mock'),name:'mock.txt',mime:'text/plain'}})
+  await press('filter','waiting')
   await press('chat')
   await press('claim')
   await wait("visible('#compose')")
