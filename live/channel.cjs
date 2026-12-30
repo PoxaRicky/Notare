@@ -113,6 +113,7 @@ function unseal(key,row) {
 function mediaReference(kind, item, jid) {
   const mime = typeof item.mimetype === 'string' && item.mimetype.split(';')[0].trim().toLowerCase()
   const size = Number(item.fileLength)
+  if (!mime) return
   const kindOk = kind === 'document' || (kind === 'sticker' && mime === 'image/webp') || mime.startsWith(kind+'/')
   if (!formats.has(mime) || !kindOk ||
       !Number.isSafeInteger(size) || size < 1 || size > MAX || item.mediaKey?.length !== 32 ||
@@ -120,6 +121,31 @@ function mediaReference(kind, item, jid) {
   return { jid, item:{ mimetype:mime, fileLength:size, fileName:item.fileName?.slice(0,255),
     mediaKey:Buffer.from(item.mediaKey), fileSha256:Buffer.from(item.fileSha256),
     directPath:item.directPath?.slice(0,4096), url:item.url?.slice(0,4096) } }
+}
+
+function cleanName(...values) {
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    const name = value.replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,160)
+    if (!name || /@(lid|s\.whatsapp\.net)$/i.test(name)) continue
+    if (!/\p{L}/u.test(name.replace(/[xX]/g,'')) && /[\p{N}*xX\u2022]/u.test(name)) continue
+    return name
+  }
+  return ''
+}
+
+function peerNames(source, key) {
+  const peer = key?.fromMe ? {} : source
+  const username = cleanName(key?.remoteJidUsername,peer.username)
+  // History may synthesize contact.name from the username.
+  const savedName = !key && cleanName(peer.savedName,peer.name)
+  const profileName = cleanName(peer.profileName,peer.notify,peer.pushName,peer.verifiedName,peer.verifiedBizName,peer.displayName)
+  return {
+    name:savedName && savedName !== username ? savedName : profileName || username,
+    ...(savedName && savedName !== username && {savedName}),
+    ...(profileName && {profileName}),
+    ...(username && {username})
+  }
 }
 
 function historical(msg, phone) {
@@ -139,7 +165,7 @@ function historical(msg, phone) {
     text = ['[' + label + ' indisponível]', name, item.caption].filter(Boolean).join('\n')
   }
   if (typeof text === 'string' && text.trim()) {
-    return { phone, name:key.fromMe ? '' : msg.pushName,
+    return { phone, ...peerNames(msg,key),
       reference:kind === 'text' ? undefined : mediaReference(kind,content[kind+'Message'],key.remoteJid),
       external:key.id, at, direction:key.fromMe ? 'out' : 'in', kind, text:text.slice(0,65536) }
   }
@@ -400,6 +426,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       const lib = await load()
       await fs.mkdir(dir, { recursive: true, mode: 0o700 })
       const { state, saveCreds } = await lib.useMultiFileAuthState(dir)
+      const returning = !!state.creds?.me?.id
       if (!wanted || token !== generation) return
       const rootKey = history && await archiveKey(dir)
       if (!wanted || token !== generation) return
@@ -439,6 +466,12 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         attempt = 0
         publish('online')
         for (const run of waiting.splice(0)) if (active()) run()
+        // A fresh pairing already requests all collections. On a resumed
+        // connection ask only for pending address-book changes, once per socket.
+        if (history && returning && typeof sock.resyncAppState === 'function') {
+          Promise.resolve().then(()=>active() && sock.resyncAppState(['critical_unblock_low'],false))
+            .catch(()=>{if(active())publish('online','Agenda pendente. O WhatsApp ainda não atualizou os contatos.')})
+        }
       }
       controller = new AbortController()
       sock.ev.on('creds.update', () => {
@@ -468,11 +501,54 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         }
       })
       const startedAt = Math.floor(Date.now()/1000)*1000
+      // Both maps belong to this authenticated socket only. Never infer a PN from LID digits.
+      const aliases = new Map(), deferred = new Map()
+      let deferredCount = 0
+      const lidOf = jid => typeof jid === 'string' && /^\d+(?::\d+)?@lid$/.test(jid) && jid.replace(/:\d+@/,'@')
+      function pair(a,b) {
+        const lid = lidOf(a) || lidOf(b)
+        const number = pn(a) || pn(b)
+        if (!lid || !number || number === ctx.accountPhone) return
+        const address = number+'@s.whatsapp.net'
+        if (aliases.has(lid) && aliases.get(lid) !== address) {
+          aliases.set(lid,null)
+          return
+        }
+        aliases.set(lid,address)
+        const backlog = deferred.get(lid)
+        if (backlog) {
+          deferred.delete(lid)
+          for (const [handler,items] of backlog) {
+            deferredCount -= items.length
+            handler(items)
+          }
+        }
+      }
+      function defer(jid,alt,handler,item) {
+        const lid = lidOf(jid)
+        if (!lid || alt || aliases.has(lid) || deferredCount >= 5000) return
+        if (!deferred.has(lid)) deferred.set(lid,new Map())
+        const backlog = deferred.get(lid)
+        if (!backlog.has(handler)) backlog.set(handler,[])
+        backlog.get(handler).push(item)
+        deferredCount++
+      }
+      listen('lid-mapping.update', ({lid,pn}) => pair(lid,pn))
       async function resolvePhone(jid, alt, conversation = true) {
         const ownLid = sock.user?.lid || state.creds?.me?.lid
         if (ownLid && jid?.replace(/:\d+@/,'@') === ownLid.replace(/:\d+@/,'@')) return
-        const phone = await identify(sock,jid,alt)
+        const lid = lidOf(jid)
+        const known = aliases.get(lid)
+        if (known === null || (known && alt && pn(known) !== pn(alt))) return
+        let phone = await identify(sock,jid,alt || known)
+        // A mapping event can arrive while the repository lookup is in flight.
+        if (lid && aliases.get(lid) !== known) {
+          const latest = aliases.get(lid)
+          if (!latest || (alt && pn(latest) !== pn(alt))) return
+          phone = await identify(sock,jid,latest)
+        }
         if (!active() || !phone || phone === ctx.accountPhone) return
+        if (lid || lidOf(alt)) pair(lid || alt,phone+'@s.whatsapp.net')
         if (conversation) cacheJid(phone,jid)
         return phone
       }
@@ -487,6 +563,12 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
           report()
         })
       }
+      async function deliver(batch) {
+        if (!active()) return false
+        try { await onHistory(batch,ctx); return active() }
+        catch { staleSafeWarn(); return false }
+      }
+      const enqueueOwn = messages => enqueue(messages,true)
       function enqueue(messages, ownOnly = false) {
         if (!history || !active() || !Array.isArray(messages)) return
         const ordered = [...messages].sort((a, b) => (timestamp(b?.messageTimestamp) || 0) - (timestamp(a?.messageTimestamp) || 0))
@@ -500,8 +582,12 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               if (!key || (ownOnly && !key.fromMe)) continue
               const phone = await resolvePhone(key.remoteJid,key.remoteJidAlt).catch(() => null)
               if (!active()) return
-              if (!phone) continue
-              const row = historical(msg,phone)
+              if (!phone) {
+                defer(key.remoteJid,key.remoteJidAlt,ownOnly ? enqueueOwn : enqueue,msg)
+                continue
+              }
+              let row
+              try { row = historical(msg,phone) } catch { staleSafeWarn(); continue }
               if (!row) continue
               const id = phone+':'+row.direction+':'+row.external
               if (ids.has(id)) continue
@@ -513,9 +599,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               batch.push(row)
             }
             if (active() && batch.length) {
-              batch.forEach(remember)
-              await onHistory(batch,ctx)
-              if (active() && !ownOnly) {
+              const delivered = await deliver(batch)
+              if (delivered) batch.forEach(remember)
+              if (delivered && !ownOnly) {
                 syncedMessages += batch.length
                 report()
               }
@@ -525,8 +611,14 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         }).catch(() => { if (active()) warn() })
       }
       if (history) {
+        const enqueueChats = chats => names(chats,true)
         function names(contacts, chats = false) {
           if (!active() || !Array.isArray(contacts)) return
+          for (const c of contacts) {
+            const jid = c?.id || c?.remoteJid
+            if (lidOf(jid)) pair(jid,c.phoneNumber || c.pnJid)
+            else if (pn(jid)) pair(jid,c.lid || c.lidJid)
+          }
           imports = imports.then(async () => {
             const batch = []
             let scanned = 0
@@ -536,25 +628,35 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               scanned++
               if (!active()) return
               if (!c) continue
-              const name = c.name || c.displayName || c.notify || c.verifiedName || ''
+              const fields = peerNames(c)
               const phone = await resolvePhone(c.id || c.remoteJid,c.phoneNumber || c.pnJid,chats).catch(() => null)
               if (!active()) return
-              if (!phone) continue
-              if (chats) syncedChats++
-              if (chats) batch.push({phone,name,contact:true,chat:true,
+              if (!phone) {
+                defer(c.id || c.remoteJid,c.phoneNumber || c.pnJid,chats ? enqueueChats : names,c)
+                continue
+              }
+              if (chats) batch.push({phone,...fields,contact:true,chat:true,
                 at:timestamp(c.conversationTimestamp) || timestamp(c.lastMessageRecvTimestamp)})
-              else if (name) batch.push({phone,name,contact:true})
-              if (active() && batch.length === 250) await onHistory(batch.splice(0),ctx)
+              else if (fields.name) batch.push({phone,...fields,contact:true})
+              if (active() && batch.length === 250 && await deliver(batch.splice(0)) && chats) syncedChats += 250
             }
-            if (active() && batch.length) await onHistory(batch,ctx)
+            if (active() && batch.length && await deliver(batch) && chats) syncedChats += batch.length
             if (active() && chats) report()
           }).catch(() => { if (active()) warn() })
         }
-        listen('messaging-history.set', ({ messages, contacts, chats }) => {
+        listen('messaging-history.set', ({ messages, contacts, chats, lidPnMappings }) => {
           if (!active()) return
           syncing = true
           report()
-          names(chats,true); names(contacts)
+          if (Array.isArray(lidPnMappings)) for (const m of lidPnMappings) pair(m?.lid,m?.pn)
+          names(chats,true)
+          // Baileys fabricates contact.name from displayName on history sync.
+          const displays = new Map()
+          if (Array.isArray(chats)) for (const c of chats) if (c?.displayName) displays.set(c.id,c)
+          if (Array.isArray(contacts)) names(contacts.map(c => {
+            const chat = displays.get(c?.id)
+            return chat && c?.name === chat.displayName ? {...c,name:chat.name,displayName:chat.displayName} : c
+          }))
           const combined = Array.isArray(messages) ? [...messages] : []
           for (const chat of Array.isArray(chats) ? chats : []) {
             if (!Array.isArray(chat?.messages)) continue
@@ -603,7 +705,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (!active() || (!media && !text.trim())) return
             remember({ phone, external:key.id, direction:key.fromMe ? 'out' : 'in', at })
             const quoted = incomingQuote(content, sock.user)
-            await onMessage({ id: key.id, phone, name: key.fromMe ? '' : msg.pushName || '', text,
+            await onMessage({ id: key.id, phone, ...peerNames(msg,key), text,
               ...(key.fromMe && { fromMe:true, fromPhone:true }),
               at, media, ...(quoted && { quoted }) },ctx)
             if (!active()) return

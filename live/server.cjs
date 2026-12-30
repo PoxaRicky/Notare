@@ -203,6 +203,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     const ordered=all('SELECT * FROM chats ORDER BY updatedAt DESC')
     const rows=ordered.filter(c=>canAccessChat(me,c))
     const chats=rows.map(({awayAt,...c})=>{
+      Object.assign(c,archive.identity(c.phone))
       c.privateToOther=!!c.ownerId&&c.ownerId!==me.id
       c.transferPending=!!c.transferPending
       flow.describe(c)
@@ -215,7 +216,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       describeWaiting(c,c.messages)
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
       return c
-    }).filter(c=>!q||[c.name,c.service,c.legacyProtocol,...c.protocols.map(p=>p.protocol),c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
+    }).filter(c=>!q||[c.name,c.savedName||'',c.profileName||'',c.username||'',c.service,c.legacyProtocol,...c.protocols.map(p=>p.protocol),c.cpf,c.phone,...c.tags,...c.messages.map(m=>m.text),...c.records.flatMap(r=>[r.title,r.detail])]
       .some(v=>normalize(v).includes(q)) || (/^[+()\d. /-]+$/.test(q)&&/\d/.test(q)&&[c.phone,c.cpf].some(v=>v.replace(/\D/g,'').includes(q.replace(/\D/g,'')))))
     sync()
     const online=new Set()
@@ -475,12 +476,17 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     let reply
     transaction(()=>{
       const phone=phoneOf(m.phone), external=str(m.id,512)
+      // Uma notificação pode chegar antes do lote de histórico. Guarde só a
+      // identidade do remetente, sem copiar a mensagem local para o acervo.
+      if(!m.fromMe&&(m.name||m.savedName||m.profileName||m.username)){
+        archive.ingest([{phone,name:m.name,savedName:m.savedName,profileName:m.profileName,username:m.username}])
+      }
       if(get('SELECT 1 FROM messages WHERE accountPhone=active_account() AND direction=? AND external=?',m.fromMe?'out':'in',external))return
       let c=get('SELECT * FROM chats WHERE phone=?',phone)
       if(m.fromMe&&!c)return
       if(!m.fromMe&&flow.survey(c,external,m.media?'':String(m.text||'')))return
       const first=!c||c.status==='closed'
-      if(!c)c=open(phone,String(m.name||'').slice(0,120),'triagem',null)
+      if(!c)c=open(phone,archive.contactName(phone)||String(m.name||'').slice(0,120),'triagem',null)
       if(!m.fromMe&&c.status==='closed'){
         flow.begin(c)
         resetTransfer(c.id)

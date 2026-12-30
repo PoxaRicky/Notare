@@ -56,9 +56,29 @@ test('Contas isoladas, sem acesso offline, com callbacks e respostas atrasadas',
       media:{name:'sample',mime:'image/png',data:Buffer.from(label)}},ctx)
   }
   online(A)
+  hooks.onHistory([{phone,contact:true,savedName:'Alice Agenda',name:'Alice Agenda',username:'aliceuser'}],A)
   await ingest(A,'Alice')
+  await hooks.onMessage({phone,id:'same',profileName:'Alice Perfil',name:'Alice Perfil',at:100,text:'local Alice'},A)
   const first=(await state()).chats[0]
   assert.equal(first.ownerId,null)
+  assert.equal(first.name,'Alice Agenda')
+  const search='whatsapp?q=Alice&offset=0&search=1'
+  const results=await (await request(search)).json()
+  assert.equal(results.syncing,false)
+  assert.equal(results.more,false)
+  assert.equal(results.messages.length,1)
+  assert.equal(results.contacts.length,1)
+  for(const row of [first,results.contacts[0],results.messages[0]]){
+    assert.equal(row.savedName,'Alice Agenda')
+    assert.equal(row.profileName,'Alice Perfil')
+    assert.equal(row.username,'aliceuser')
+  }
+  for(const row of [results.contacts[0],results.messages[0]])assert.equal(row.chatId,first.id)
+  const hit=results.messages[0]
+  assert.deepEqual(Object.keys(hit).sort(),['id','phone','name','at','text','direction','chatId','savedName','profileName','username'].sort())
+  const around='history?phone='+phone+'&around='+hit.id
+  assert.equal((await (await request(around)).json()).messages[0].id,hit.id)
+  assert.equal((await request(around+'x')).status,400)
   const chatId=first.id,media='media/'+first.messages[0].media.id
   assert.equal((await act('claim',{chatId})).status,200)
   assert.equal((await act('send',{chatId,text:'private A'})).status,200)
@@ -71,6 +91,8 @@ test('Contas isoladas, sem acesso offline, com callbacks e respostas atrasadas',
   assert.equal(staff.allActive[0].canOpen,false)
   assert.equal(staff.allActive[0].messages,undefined)
   assert.equal((await request('history?phone='+phone)).status,403)
+  assert.equal((await request(around)).status,403)
+  assert.deepEqual(await (await request(search)).json(),{contacts:[],messages:[],more:false,syncing:false})
   assert.deepEqual((await (await request('whatsapp')).json()).contacts,[])
   cookie=adminCookie
   const outgoing=act('send',{chatId,text:'delayed'})
@@ -113,7 +135,11 @@ test('Contas isoladas, sem acesso offline, com callbacks e respostas atrasadas',
     assert.deepEqual((await (await request(p)).json()).messages.map(m=>m.text),['archive Bob'])
   assert.equal((await act('settings',{settings:{flowEnabled:true}})).status,200)
   assert.equal((await act('close',{chatId:second.id})).status,200)
+  hooks.onHistory([{phone,external:'survey',at:300,direction:'in',text:'5'}],B)
   await hooks.onMessage({phone,id:'survey',text:'5'},B)
+  assert.deepEqual((await (await request('whatsapp?search=1&q=5')).json()).messages,[])
+  assert.equal((await (await request('whatsapp')).json()).contacts[0].preview,'')
+  assert.equal((await request(around)).status,400)
   assert.equal((await state()).ranking.find(r=>r.userId===staff.allActive[0].ownerId).ratingAvg,5)
   await server.shutdown()
   await boot()
@@ -126,7 +152,7 @@ test('Contas isoladas, sem acesso offline, com callbacks e respostas atrasadas',
   assert.equal(restored.chats[0].messages.find(m=>m.external==='same-out').status,'sent')
   assert.ok(!restored.chats[0].messages.some(m=>m.external==='delayed-result'))
   assert.equal((await request(media)).status,200)
-  assert.equal((await (await request('whatsapp')).json()).contacts[0].name,'Alice')
+  assert.equal((await (await request('whatsapp')).json()).contacts[0].name,'Alice Agenda')
   assert.ok(restored.ranking.every(r=>r.finished===0&&r.ratingCount===0))
   await hooks.onMessage({phone,id:'survey',text:'ordinary',at:200},{...A,sessionId:'new'})
   assert.ok((await state()).chats[0].messages.some(m=>m.text==='ordinary'))

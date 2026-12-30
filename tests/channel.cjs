@@ -16,7 +16,7 @@ async function setup(t, options = {}) {
   const messages = [], states = [], receipts = [], sockets = [], downloads = []
   const lib = {
     Browsers:{windows:name=>['Windows',name,'test']},
-    useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => fs.writeFile(path.join(dir,'test'), 'mock') }),
+    useMultiFileAuthState: async () => ({ state: options.authState || {}, saveCreds: () => fs.writeFile(path.join(dir,'test'), 'mock') }),
     default(config) {
       const sock = {
         config, ev: new EventEmitter(), user:{id:'5511999990099:3@s.whatsapp.net'},
@@ -42,6 +42,22 @@ async function setup(t, options = {}) {
   const receive = (...messages) => ev.emit('messages.upsert', { type: 'notify', messages })
   return { channel, dir, ev, states, messages, receipts, sockets, downloads, receive }
 }
+
+test('retomada solicita somente atualizações de agenda uma vez e preserva o nome salvo',async t=>{
+  const rows=[],requests=[]
+  const {ev,sockets}=await setup(t,{authState:{creds:{me:{id:'5511999990099:3@s.whatsapp.net'}}},
+    onHistory:batch=>rows.push(...batch)})
+  sockets[0].resyncAppState=async(...args)=>{
+    requests.push(args)
+    ev.emit('contacts.upsert',[{id:jid,name:'Ana Agenda',notify:'Ana Perfil'}])
+  }
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('connection.update',{connection:'open'})
+  await tick()
+  assert.deepEqual(requests,[[['critical_unblock_low'],false]])
+  assert.equal(rows[0].savedName,'Ana Agenda')
+  assert.equal(rows[0].profileName,'Ana Perfil')
+})
 
 test('recebe citações por telefone e LID e ignora IDs inválidos', async t => {
   const { receive, sockets, messages, ev } = await setup(t)
@@ -549,4 +565,88 @@ test('destino LID validado em envio, foto e edicao, sem repetir em erro',async t
   await assert.rejects(channel.send(phone,'oi'))
   assert.deepEqual(messages,[])
   assert.deepEqual(calls,Array(6).fill('1@lid'))
+})
+
+test('separa agenda, perfil e username sem atribuir o remetente local ao cliente',async t=>{
+  const rows=[]
+  const {ev}=await setup(t,{onHistory:b=>rows.push(...b)})
+  ev.emit('connection.update',{connection:'open'})
+  const incoming={...msg('in'),pushName:'Cliente',verifiedBizName:'Loja'}
+  incoming.key.remoteJidUsername='cliente1'
+  const outgoing={...msg('out'),pushName:'Atendente',username:'eu'}
+  outgoing.key.fromMe=true
+  ev.emit('messaging-history.set',{
+    chats:[{id:jid,name:'Agenda',displayName:'Perfil',username:'cliente1'}],
+    contacts:[{id:jid,name:'Perfil',username:'cliente1'},
+      {id:jid,name:'+55 (11) 9****-0000',notify:'5511999990000',verifiedName:'Empresa'},
+      {id:jid,name:'usuario',username:'usuario'},
+      {id:jid,name:'(11) 9xxxx-0000'}],
+    messages:[incoming,outgoing]})
+  await tick()
+  assert.equal(rows.length,6)
+  assert.deepEqual(rows.slice(0,2).map(r=>[r.name,r.savedName,r.profileName,r.username]),[
+    ['Agenda','Agenda','Perfil','cliente1'],['Agenda','Agenda','Perfil','cliente1']])
+  assert.equal(rows[2].profileName,'Empresa')
+  assert.equal(rows[2].savedName,undefined)
+  assert.equal(rows[3].savedName,undefined)
+  assert.equal(rows[3].username,'usuario')
+  assert.equal(rows[4].profileName,'Cliente')
+  assert.equal(rows[4].username,'cliente1')
+  assert.equal(rows[5].name,'')
+  assert.equal(rows[5].profileName,undefined)
+  assert.equal(rows[5].username,undefined)
+})
+
+test('recupera LID tardio sem reaproveitar outro socket e preserva lotes com anexo sem MIME',async t=>{
+  const rows=[]
+  const {ev,sockets,channel}=await setup(t,{onHistory:b=>rows.push(...b)})
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('messaging-history.set',{contacts:[{id:'8@lid',notify:'Ana'}],
+    messages:[msg('late','8@lid'),msg('old','9@lid')]})
+  await tick()
+  assert.equal(rows.length,0)
+  ev.emit('lid-mapping.update',{lid:'8@lid',pn:jid})
+  await tick()
+  assert.deepEqual(rows.map(r=>r.profileName || r.external),['Ana','late'])
+  await channel.close()
+  await channel.connect()
+  const next=sockets[1]
+  next.user={id:'5511999990002@s.whatsapp.net'}
+  next.ev.emit('connection.update',{connection:'open'})
+  next.ev.emit('messaging-history.set',{lidPnMappings:[{lid:'9@lid',pn:jid}],
+    messages:[msg('unmapped','8@lid'),msg('photo','9@lid',{imageMessage:{}}),msg('after','9@lid')]})
+  await tick()
+  assert.deepEqual(rows.slice(2).map(r=>r.external),['photo','after'])
+  assert.equal(rows[2].reference,undefined)
+})
+
+test('falha em lote nao cancela os seguintes nem infla contagem de mensagens',async t=>{
+  const batches=[]
+  const {ev,states}=await setup(t,{onHistory:b=>{
+    batches.push(b.length)
+    if(batches.length===1) throw Error('mock')
+  }})
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('messaging-history.set',{messages:Array.from({length:501},(_,i)=>msg(String(i)))})
+  await tick();await tick();await tick()
+  assert.deepEqual(batches,[250,250,1])
+  assert.equal(states.at(-1).syncedMessages,251)
+  assert.ok(states.at(-1).error)
+})
+
+test('647 contatos, 345 chats e 267 conversas com mensagens atravessam lotes',async t=>{
+  const batches=[]
+  const {ev,states}=await setup(t,{onHistory:b=>batches.push(b)})
+  const contacts=Array.from({length:647},(_,i)=>({id:String(5511980000000+i)+'@s.whatsapp.net',name:'Cliente '+i}))
+  const chats=contacts.slice(0,345).map(({id})=>({id}))
+  const messages=chats.slice(0,267).map(({id},i)=>msg(String(i),id))
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('messaging-history.set',{contacts,chats,messages})
+  for(let i=0;i<12 && states.at(-1).syncing;i++) await tick()
+  assert.equal(states.at(-1).syncing,false)
+  assert.deepEqual(batches.map(b=>b.length),[250,95,250,250,147,250,17])
+  const rows=batches.flat()
+  assert.equal(rows.filter(r=>r.savedName).length,647)
+  assert.equal(rows.filter(r=>r.chat).length,345)
+  assert.equal(new Set(rows.filter(r=>r.external).map(r=>r.phone)).size,267)
 })

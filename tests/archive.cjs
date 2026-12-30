@@ -148,3 +148,67 @@ test('chats sincronizados sem mensagens respeitam conta, acesso, busca e pagina�
   owner=''
   assert.equal(a.hasContact(phone),false)
 })
+
+test('busca separa agenda e conteúdo, pagina os dois e respeita permissões e conta',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE chats(phone,sector,status,ownerId,transferPending,pendingOwnerId);
+    INSERT INTO chats VALUES('5511999990000','a','open',7,0,NULL)`)
+  let owner='5511888881111'
+  const a=createArchive(db,undefined,()=>owner)
+  a.ingest([{phone:other,contact:true,savedName:'Ána'},
+    {phone:'5511999990002',contact:true,name:'Ana Maria'},
+    {phone:'5511999990003',contact:true,name:'Mariana'},
+    {...row('old',1),text:'ÁNA chegou',profileName:'João'},
+    {...row('new',2),text:'Olá Ana'},
+    {...row('x',3),text:'Outro'}])
+  const first=a.search('ANA',0,1)
+  assert.equal(first.more,true)
+  assert.equal(first.contacts[0].phone,other)
+  assert.equal(first.messages[0].name,'João')
+  assert.equal(first.messages[0].text,'Olá Ana')
+  assert.equal(a.search('ana',1,1).messages[0].at,1)
+  assert.deepEqual(a.search('ana').contacts.map(c=>c.name),['Ána','Ana Maria','Mariana'])
+  assert.equal(a.search('+55 (11) 99999-0001').contacts[0].phone,other)
+  assert.equal(a.search('joao').messages.length,0)
+  assert.equal(a.search('ana',0,50,['a'],7).contacts.length,0)
+  assert.equal(a.search('ana',0,50,['a'],7).messages.length,2)
+  assert.equal(a.search('ana',0,50,['a'],8).messages.length,0)
+  assert.equal(a.search('ana',0,50,['b'],7).messages.length,0)
+  owner='5511888882222'
+  assert.deepEqual(a.search('ana'),{contacts:[],messages:[],more:false})
+})
+
+test('identidade preserva origem, ignora máscaras e aceita esquema antigo',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE wa_contacts(account TEXT,phone TEXT,name TEXT,priority INTEGER,PRIMARY KEY(account,phone));
+    INSERT INTO wa_contacts VALUES('5511888881111','5511999990000','Antigo',2)`)
+  let owner='5511888881111'
+  const a=createArchive(db,undefined,()=>owner)
+  assert.equal(a.identity(phone).savedName,null)
+  assert.equal(a.contactName(phone),'Antigo')
+  a.ingest([{phone,pushName:'Perfil',savedName:'+55·····92',username:'abc',chat:true}])
+  assert.equal(a.contactName(phone),'Perfil')
+  a.ingest([{phone,savedName:'Agenda'},{phone,profileName:'Novo'},{phone,name:'+55·····92'}])
+  assert.deepEqual(a.identity(phone),{savedName:'Agenda',profileName:'Novo',username:'abc'})
+  assert.equal(a.list().contacts[0].name,'Agenda')
+  owner=''
+  assert.deepEqual(a.identity(phone),{savedName:null,profileName:null,username:null})
+})
+
+test('contexto inclui alvo antigo com empate e rejeita outro telefone ou conta',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let owner='5511888881111'
+  const a=createArchive(db,undefined,()=>owner)
+  a.ingest(Array.from({length:150},(_,i)=>row(String(i),100)))
+  const target=a.page(phone,null,100).messages[80]
+  const page=a.around(phone,target.id)
+  assert.equal(page.messages[24].id,target.id)
+  assert.equal(page.messages.length,50)
+  assert.ok(page.nextBefore)
+  assert.throws(()=>a.around(other,target.id),RangeError)
+  owner='5511888882222'
+  assert.throws(()=>a.around(phone,target.id),RangeError)
+})

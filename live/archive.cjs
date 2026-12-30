@@ -77,6 +77,11 @@ function standalone(db,has,foldSql) {
 }
 
 // Unattributed tables stay untouched. Never infer ownership from a contact or external ID.
+function cleanName(value) {
+  const text = typeof value==='string' ? value.trim().slice(0,160) : ''
+  return text && !/^[+() .\d-]*[\u00b7\u2022*\u25cfXx]{2,}[+() .\d-]*$/.test(text) ? text : null
+}
+
 function partitioned(db,has,foldSql) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS wa_history(
@@ -84,6 +89,7 @@ function partitioned(db,has,foldSql) {
       at INTEGER NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL,
       PRIMARY KEY(account,id), UNIQUE(account,phone,direction,external));
     CREATE INDEX IF NOT EXISTS wa_history_page ON wa_history(account,phone,at,id);
+    CREATE INDEX IF NOT EXISTS wa_history_recent ON wa_history(account,at DESC,id DESC);
     CREATE TABLE IF NOT EXISTS wa_contacts(
       account TEXT NOT NULL, phone TEXT NOT NULL, name TEXT, priority INTEGER,
       PRIMARY KEY(account,phone));
@@ -114,11 +120,33 @@ function partitioned(db,has,foldSql) {
   const insert = db.prepare(`INSERT INTO wa_history VALUES(?,?,?,?,?,?,?,?)
     ON CONFLICT(account,phone,direction,external) DO NOTHING`)
   const findRow = db.prepare('SELECT id FROM wa_history WHERE account=? AND phone=? AND direction=? AND external=?')
-  const name = db.prepare('SELECT name FROM wa_contacts WHERE account=? AND phone=?')
-  const saveName = db.prepare(`INSERT INTO wa_contacts VALUES(?,?,?,?)
-    ON CONFLICT(account,phone) DO UPDATE SET name=excluded.name,priority=excluded.priority
-    WHERE excluded.priority>=wa_contacts.priority
-      AND (excluded.priority>wa_contacts.priority OR excluded.name IS NOT wa_contacts.name)`)
+  // Older names have no reliable provenance. Keep them only as display fallbacks.
+  for (const field of ['savedName','profileName','username'])
+    if (!has('wa_contacts',field)) db.exec(`ALTER TABLE wa_contacts ADD COLUMN ${field} TEXT`)
+  const name = db.prepare('SELECT name,priority,savedName,profileName,username FROM wa_contacts WHERE account=? AND phone=?')
+  const saveName = db.prepare(`INSERT INTO wa_contacts(account,phone,name,priority,savedName,profileName,username)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(account,phone) DO UPDATE SET
+    name=excluded.name,priority=excluded.priority,savedName=excluded.savedName,
+    profileName=excluded.profileName,username=excluded.username`)
+  function updateIdentity(owner,row) {
+    const {phone} = row
+    const saved = cleanName(row.savedName), profile = cleanName(row.profileName) || cleanName(row.pushName)
+    const username = cleanName(row.username), fallback = cleanName(row.name)
+    if (!saved && !profile && !username && !fallback && !row.contact) return false
+    const old = name.get(owner,phone)
+    const savedName = saved || old?.savedName || null
+    const profileName = profile || old?.profileName || null
+    const handle = username || old?.username || null
+    const priority = fallback && row.contact ? 2 : old?.priority || 1
+    const display = savedName || profileName || (old?.priority===2 && !row.contact && cleanName(old.name))
+      || fallback || cleanName(old?.name) || null
+    if (old && old.name===display && old.priority===priority && old.savedName===savedName &&
+        old.profileName===profileName && old.username===handle) return false
+    saveName.run(owner,phone,display,priority,savedName,profileName,handle)
+    return true
+  }
+  const boundary = db.prepare(`SELECT id FROM wa_history WHERE account=? AND phone=? AND (at,id)>(?,?)
+    ORDER BY at,id LIMIT 1 OFFSET 24`)
   const saveRef = db.prepare(`INSERT INTO wa_attachments(account,id,ref) VALUES(?,?,?)
     ON CONFLICT(account,id) DO UPDATE SET ref=excluded.ref WHERE data IS NULL`)
   const saveData = db.prepare('UPDATE wa_attachments SET data=?,mime=?,name=?,ref=NULL WHERE account=? AND id=? AND data IS NULL')
@@ -142,24 +170,43 @@ function partitioned(db,has,foldSql) {
     ${restrictOwner ? `AND ($viewer IS NULL OR c.status<>'open' OR
       ((c.ownerId IS NULL OR c.ownerId=$viewer) AND (NOT c.transferPending OR c.pendingOwnerId IS NULL OR c.pendingOwnerId=$viewer)))` : ''})`
     : '0'
+  const displayName = db.function ? 'wa_clean(n.name)' : 'n.name'
+  if (db.function) db.function('wa_clean',{deterministic:true},cleanName)
   // Skip older page offsets using only the latest index before fetching previews.
-  const recent = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
+  const recent = db.prepare(`SELECT l.phone,coalesce(${displayName},l.phone) name,NULL chatId,l.at lastAt,
       coalesce(substr(a.text,1,160),'') preview,l.id
     FROM (SELECT account,phone,at,id FROM wa_latest WHERE account=?
       ORDER BY at DESC,phone LIMIT ? OFFSET ?) l
     LEFT JOIN wa_history a ON a.account=l.account AND a.id=l.id
     LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
     ORDER BY l.at DESC,l.phone`)
-  const index = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
+  const index = db.prepare(`SELECT l.phone,coalesce(${displayName},l.phone) name,NULL chatId,l.at lastAt,
       coalesce(substr(a.text,1,160),'') preview,l.id
     FROM wa_latest l LEFT JOIN wa_history a ON a.account=l.account AND a.id=l.id
     LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
     WHERE l.account=$account AND ($sectors IS NULL OR ${acl})
-      AND ($term='' OR instr(${foldSql}(n.name),$term) OR instr(l.phone,$phoneTerm)
+      AND ($term='' OR instr(${foldSql}(${displayName}),$term) OR instr(l.phone,$phoneTerm)
         OR EXISTS(SELECT 1 FROM wa_history h WHERE h.account=l.account AND h.phone=l.phone
           AND instr(${foldSql}(h.text),$term)))
     ORDER BY l.at DESC,l.phone LIMIT $limit OFFSET $offset`)
-  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,exists,available,oldest,name,privacy:restrictOwner}
+  const allowed = `l.account=$account AND ($sectors IS NULL OR ${acl})`
+  const contacts = db.prepare(`WITH directory AS (
+      SELECT account,phone FROM wa_contacts WHERE account=$account
+      UNION SELECT account,phone FROM wa_latest WHERE account=$account
+    ), matches AS (
+      SELECT l.phone,coalesce(${displayName},l.phone) name,${foldSql}(${displayName}) label
+      FROM directory l LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
+      WHERE ${allowed}
+    )
+    SELECT phone,name FROM matches WHERE instr(label,$term) OR instr(phone,$number)
+    ORDER BY CASE WHEN label=$term OR phone=$number THEN 0
+      WHEN instr(label,$term)=1 OR instr(phone,$number)=1 THEN 1 ELSE 2 END,
+      label,phone LIMIT $limit OFFSET $offset`)
+  const messages = db.prepare(`SELECT l.id,l.phone,coalesce(${displayName},l.phone) name,l.at,l.text,l.direction
+    FROM wa_history l LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
+    WHERE ${allowed} AND instr(${foldSql}(l.text),$term)
+    ORDER BY l.at DESC,l.id DESC LIMIT $limit OFFSET $offset`)
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest,name,privacy:restrictOwner}
 }
 
 function createArchive(db,onChange=()=>{},getAccountPhone) {
@@ -175,7 +222,7 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return typeof value==='string' && /^[1-9]\d{6,14}$/.test(value) ? value : ''
   }
   const scope = owner => scoped ? [owner] : []
-  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,exists,available,oldest:first,name,privacy}
+  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest:first,name,privacy}
     = (scoped ? partitioned : standalone)(db,has,foldSql)
   function oldest(phone) {
     if (!scoped) return first(phone)
@@ -187,10 +234,37 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     if (typeof phone!=='string' || !/^[1-9]\d{6,14}$/.test(phone)) return false
     return scoped ? !!owner && !!exists.get(owner,phone) : !!oldest(phone)
   }
+  function identity(phone) {
+    const owner = account()
+    const row = owner ? name.get(owner,phone) : null
+    return {savedName:row?.savedName || null,
+      profileName:row?.profileName || (!row?.savedName ? cleanName(row?.name) : null),
+      username:row?.username || null}
+  }
+  function around(phone,id) {
+    const owner = account()
+    const target = owner && typeof id==='string' && id.length<=128 && position.get(owner,phone,id)
+    if (!target) throw new RangeError('Cursor inv\u00e1lido')
+    const before = boundary.get(owner,phone,target.at,id)?.id
+    return page(phone,before,50)
+  }
+  function search(q='',offset=0,limit=50,sector=null,viewer=null) {
+    const owner = account(), term = searchTerm(q)
+    if (!owner || !term) return {contacts:[],messages:[],more:false}
+    const size = Math.min(50,Math.max(1,Math.floor(Number(limit)) || 50))
+    const params = {$account:owner,$term:term,$limit:size+1,$offset:Math.max(0,Math.floor(Number(offset)) || 0),
+      $sectors:sector===null ? null : JSON.stringify(Array.isArray(sector)?sector:[sector]),
+      ...(privacy ? {$viewer:viewer} : {})}
+    const number = /^[+()\d.\s-]+$/.test(term) ? term.replace(/\D/g,'') || null : null
+    const people = contacts.all({...params,$number:number})
+    const hits = messages.all(params)
+    return {contacts:people.slice(0,size),messages:hits.slice(0,size),more:people.length>size || hits.length>size}
+  }
   function contactName(phone) {
     const owner = account()
     if (owner==='') return null
-    return name.get(...scope(owner),phone)?.name || null
+    const value = name.get(...scope(owner),phone)?.name
+    return scoped ? cleanName(value) : value || null
   }
   function media(id) {
     const owner = account()
@@ -274,7 +348,8 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
         if (typeof phone!=='string' || !/^[1-9]\d{6,14}$/.test(phone)) continue
         if (scoped && row.chat===true)
           named = !!saveChat.run(owner,phone,Number.isSafeInteger(at) && at>0 ? at : 0).changes || named
-        if (typeof row.name==='string' && row.name.trim())
+        if (scoped) named = updateIdentity(owner,row) || named
+        else if (typeof row.name==='string' && row.name.trim())
           named = !!saveName.run(...prefix,phone,row.name.trim().slice(0,160),row.contact?2:1).changes || named
         if (typeof external !== 'string' || !external.trim() || external.length > 512 ||
             !Number.isSafeInteger(at) || at <= 0 || !['in','out'].includes(direction) ||
@@ -338,7 +413,7 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return {contacts,more:rows.length>size}
   }
 
-  return { ingest, page, oldest, list, media, recover, contactName, hasContact }
+  return { ingest, page, oldest, list, media, recover, contactName, hasContact, identity, search, around }
 }
 
 module.exports = { createArchive }

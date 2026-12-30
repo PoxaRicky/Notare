@@ -6,6 +6,17 @@ function requireValue(ok,codeHTTP=400,message='Parâmetros do histórico inváli
 function createArchiveApi({db,archive,channel,requireOnline,visible,requireChat,isSyncing=()=>false,userSectors=u=>u.role,audit,broadcast}){
   const lookup=db.prepare('SELECT * FROM chats WHERE phone=?')
   const survey=db.prepare('SELECT 1 FROM survey_inputs WHERE external=?')
+  // A sincronização pode ter chegado antes da classificação da avaliação.
+  // A busca retorna apenas o ID interno, sem o identificador do transporte.
+  const ratingById=requireOnline&&db.prepare(`SELECT 1 FROM wa_history h
+    JOIN survey_inputs s ON s.external=h.external
+    WHERE h.account=active_account() AND h.id=? AND h.direction='in'`)
+  const ratingPreview=requireOnline&&db.prepare(`SELECT 1 FROM wa_latest l
+    JOIN wa_history h ON h.account=l.account AND h.id=l.id
+    JOIN survey_inputs s ON s.external=h.external
+    WHERE l.account=active_account() AND l.phone=? AND h.direction='in'`)
+  const publicMessage=m=>m.direction!=='note'&&
+    !(m.direction==='in'&&(m.external?survey.get(m.external):m.id&&ratingById?.get(m.id)))
   function access(u,phone){
     requireValue(typeof phone==='string' && /^[1-9]\d{6,14}$/.test(phone))
     const chat=lookup.get(phone)
@@ -23,21 +34,37 @@ function createArchiveApi({db,archive,channel,requireOnline,visible,requireChat,
     if(p==='/api/whatsapp'){
       const offset=Number(params.get('offset')||0)
       requireValue(Number.isSafeInteger(offset)&&offset>=0)
-      const {contacts,more}=archive.list(q,offset,50,u.role==='admin'?null:userSectors(u),u.role==='admin'?null:u.id)
-      // Não envie campos extras do arquivo nem referências privadas do transporte.
-      return json(200,{contacts:contacts.map(({phone,name,lastAt,preview})=>{
-        const chat=access(u,phone)
-        return {phone,name,chatId:chat?.id||null,lastAt,preview}
-      }),more:!!more,syncing:!!isSyncing()})
+      const search=params.get('search')==='1'
+      const sector=u.role==='admin'?null:userSectors(u)
+      const viewer=u.role==='admin'?null:u.id
+      const result=search?archive.search(q,offset,50,sector,viewer):archive.list(q,offset,50,sector,viewer)
+      const peers=new Map()
+      function peer(phone){
+        if(!peers.has(phone)){
+          const chat=access(u,phone)
+          peers.set(phone,{phone,chatId:chat?.id||null,...archive.identity?.(phone)})
+        }
+        return peers.get(phone)
+      }
+      // Só campos públicos. Nunca serialize referências ou IDs externos do transporte.
+      const contacts=result.contacts.map(({phone,name,lastAt,preview})=>({
+        ...peer(phone),name,lastAt,preview:preview&&ratingPreview?.get(phone)?'':preview
+      }))
+      const response={contacts,more:!!result.more,syncing:!!isSyncing()}
+      if(search)response.messages=result.messages.filter(publicMessage).map(({id,phone,name,at,text,direction})=>({
+        ...peer(phone),id,name,at,text,direction
+      }))
+      return json(200,response)
     }
     if(p==='/api/history'){
       const phone=params.get('phone')
       access(u,phone)
       let page
-      try{page=archive.page(phone,params.get('before'),100,q)}
+      const around=params.get('around')
+      if(around!==null)requireValue(/^[\w-]{1,128}$/.test(around))
+      try{page=around===null?archive.page(phone,params.get('before'),100,q):archive.around(phone,around)}
       catch(e){if(e instanceof RangeError)requireValue(false);throw e}
-      page.messages=page.messages.filter(m=>m.direction!=='note'&&
-        !(m.direction==='in'&&m.external&&survey.get(m.external)))
+      page.messages=page.messages.filter(publicMessage)
       return json(200,page)
     }
     const match=p.match(/^\/api\/archive-media\/([\w-]{1,128})$/)
