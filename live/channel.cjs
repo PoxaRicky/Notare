@@ -5,41 +5,120 @@ const { createHash, createHmac, randomUUID, randomBytes, createCipheriv, createD
 const QR = require('qrcode')
 const logger = require('pino')({ level: 'silent' })
 
-const MAX = 10 * 1024 * 1024
+const mimeExtensions = new Map([
+  ['application/pdf', 'pdf'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+  ['application/msword', 'doc'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+  ['application/vnd.ms-excel', 'xls'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'],
+  ['application/vnd.ms-powerpoint', 'ppt'],
+  ['application/vnd.oasis.opendocument.text', 'odt'],
+  ['application/vnd.oasis.opendocument.spreadsheet', 'ods'],
+  ['application/vnd.oasis.opendocument.presentation', 'odp'],
+  ['application/rtf', 'rtf'],
+  ['text/rtf', 'rtf'],
+  ['text/plain', 'txt'],
+  ['text/csv', 'csv'],
+  ['application/xml', 'xml'],
+  ['text/xml', 'xml'],
+  ['application/json', 'json'],
+  ['application/pkcs7-signature', 'p7s'],
+  ['application/pkcs7-mime', 'p7m'],
+  ['application/zip', 'zip'],
+  ['application/x-zip-compressed', 'zip'],
+  ['application/vnd.rar', 'rar'],
+  ['application/x-rar-compressed', 'rar'],
+  ['application/x-7z-compressed', '7z'],
+  ['text/vcard', 'vcf'],
+  ['text/x-vcard', 'vcf'],
+  ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
+  ['image/gif', 'gif'],
+  ['image/heic', 'heic'],
+  ['image/heif', 'heif'],
+  ['image/bmp', 'bmp'],
+  ['image/tiff', 'tiff'],
+  ['video/mp4', 'mp4'],
+  ['video/quicktime', 'mov'],
+  ['video/webm', 'webm'],
+  ['video/3gpp', '3gp'],
+  ['video/x-matroska', 'mkv'],
+  ['audio/ogg', 'ogg'],
+  ['audio/mpeg', 'mp3'],
+  ['audio/mp4', 'm4a'],
+  ['audio/wav', 'wav'],
+  ['audio/x-wav', 'wav'],
+  ['audio/aac', 'aac'],
+  ['audio/amr', 'amr'],
+  ['audio/webm', 'webm'],
+  ['audio/flac', 'flac']
+])
+const blockedExts = new Set(['exe','bat','cmd','com','msi','scr','vbs','vbe','js','jse','wsf','wsh','ps1','hta','pif','cpl','reg','lnk','dll','sys','sh','apk'])
 const formats = new Map([
-  ['application/pdf', ['pdf', b => b.subarray(0,5).equals(Buffer.from('%PDF-')) && b.subarray(-1024).includes('%%EOF')]],
-  ['image/jpeg', ['jpg', b => b.readUIntBE(0,3) === 0xffd8ff && b.readUInt16BE(b.length-2) === 0xffd9]],
-  ['image/png', ['png', b => b.subarray(0,8).toString('hex') === '89504e470d0a1a0a' && b.subarray(-12).includes('IEND')]],
-  ['image/webp', ['webp', b => b.toString('latin1',0,4) === 'RIFF' && b.toString('latin1',8,12) === 'WEBP']],
-  ['video/mp4', ['mp4', b => b.toString('latin1',4,8) === 'ftyp' && /^(isom|iso[2-9]|mp4[12]|avc1|M4V )/.test(b.toString('latin1',8,12)) && b.includes('mdat')]],
-  ['audio/ogg', ['ogg', b => b.toString('latin1',0,4) === 'OggS' && /OpusHead|vorbis/.test(b.toString('latin1',0,128))]],
-  ['audio/mpeg', ['mp3', b => b.toString('latin1',0,3) === 'ID3' || (b.readUInt16BE() & 0xffe0) === 0xffe0]],
-  ['audio/mp4', ['m4a', b => b.toString('latin1',4,8) === 'ftyp' && /^(M4A |isom|mp42)/.test(b.toString('latin1',8,12))]]
+  ['application/pdf', ['pdf', b => b.length >= 5 && b.subarray(0, 1024).includes('%PDF-')]],
+  ['image/jpeg', ['jpg', b => b.length >= 4 && b.readUIntBE(0, 3) === 0xffd8ff]],
+  ['image/jpg', ['jpg', b => b.length >= 4 && b.readUIntBE(0, 3) === 0xffd8ff]],
+  ['image/png', ['png', b => b.length >= 8 && b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a']],
+  ['image/webp', ['webp', b => b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP']],
+  ['image/gif', ['gif', b => b.length >= 6 && /^GIF8[79]a/.test(b.toString('latin1', 0, 6))]],
+  ['video/mp4', ['mp4', b => b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp']],
+  ['video/quicktime', ['mov', b => b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp']],
+  ['video/webm', ['webm', b => b.length >= 4 && b.readUInt32BE(0) === 0x1a45dfa3]],
+  ['audio/ogg', ['ogg', b => b.length >= 4 && b.toString('latin1', 0, 4) === 'OggS']],
+  ['audio/mpeg', ['mp3', b => b.length >= 3 && (b.toString('latin1', 0, 3) === 'ID3' || (b.readUInt16BE(0) & 0xffe0) === 0xffe0)]],
+  ['audio/mp4', ['m4a', b => b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp']],
+  ['audio/wav', ['wav', b => b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE']],
+  ['audio/x-wav', ['wav', b => b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE']]
 ])
 
+function declaredSize(raw) {
+  if (raw === undefined || raw === null || raw === '') return 0
+  const n = typeof raw === 'object' && typeof raw.toNumber === 'function' ? raw.toNumber() : Number(raw)
+  return Number.isSafeInteger(n) && n > 0 ? n : -1
+}
+
+function safeExtension(mime, fileName, kind) {
+  const known = mimeExtensions.get(mime)
+  if (known) return known
+  const raw = String(fileName || '').split(/[\\/]/).pop()
+  const match = /\.([a-z0-9]{1,10})$/i.exec(raw)
+  const ext = match ? match[1].toLowerCase() : ''
+  if (ext && !blockedExts.has(ext)) return ext
+  return { image:'jpg', audio:'ogg', video:'mp4', sticker:'webp', document:'bin' }[kind] || 'bin'
+}
+
+function defaultMime(kind) {
+  return { image:'image/jpeg', audio:'audio/ogg', video:'video/mp4', sticker:'image/webp', document:'application/octet-stream' }[kind] || 'application/octet-stream'
+}
+
 async function attachment(lib, kind, item, signal) {
-  const mime = item.mimetype?.split(';')[0].trim().toLowerCase()
-  const format = formats.get(mime)
-  const size = Number(item.fileLength)
-  if (!format || (kind !== 'document' && !mime.startsWith(kind + '/')) ||
-      !Number.isSafeInteger(size) || size < 1 || size > MAX) return null
-  const abort = AbortSignal.any([signal, AbortSignal.timeout(30000)])
+  const rawMime = typeof item?.mimetype === 'string' ? item.mimetype.split(';')[0].trim().toLowerCase() : ''
+  const mime = rawMime || defaultMime(kind)
+  const kindOk = kind === 'document' || (kind === 'sticker' && mime.startsWith('image/')) || mime.startsWith(kind + '/') || mime === 'application/octet-stream'
+  const size = declaredSize(item?.fileLength)
+  if (!kindOk || size < 0) return null
+  const abort = AbortSignal.any([signal, AbortSignal.timeout(300000)])
   const stream = await lib.downloadContentFromMessage(item, kind, { options: { signal: abort } })
   const chunks = []
   let total = 0
   for await (const chunk of stream) {
     abort.throwIfAborted()
     total += chunk.length
-    if (total > size) return null
+    if (size > 0 && total > size) return null
     chunks.push(chunk)
   }
-  if (total !== size) return null
+  if (!total || (size > 0 && total !== size)) return null
   const data = Buffer.concat(chunks)
-  if (!format[1](data)) return null
+  const format = formats.get(mime)
+  if (format && !format[1](data)) return null
   if (item.fileSha256?.length && !createHash('sha256').update(data).digest().equals(Buffer.from(item.fileSha256))) return null
   const base = String(item.fileName || 'anexo').split(/[\\/]/).pop().replace(/\.[^.]*$/, '')
-    .replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0,80)
-  return { name: (base || 'anexo') + '.' + format[0], mime, data }
+    .replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 80)
+  const ext = safeExtension(mime, item.fileName, kind)
+  return { name: (base || 'anexo') + '.' + ext, mime, data }
 }
 
 const pn = jid => /^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1]
@@ -111,15 +190,15 @@ function unseal(key,row) {
 }
 
 function mediaReference(kind, item, jid) {
-  const mime = typeof item.mimetype === 'string' && item.mimetype.split(';')[0].trim().toLowerCase()
-  const size = Number(item.fileLength)
-  if (!mime) return
-  const kindOk = kind === 'document' || (kind === 'sticker' && mime === 'image/webp') || mime.startsWith(kind+'/')
-  if (!formats.has(mime) || !kindOk ||
-      !Number.isSafeInteger(size) || size < 1 || size > MAX || item.mediaKey?.length !== 32 ||
-      item.fileSha256?.length !== 32 || !(item.directPath || item.url)) return
-  return { jid, item:{ mimetype:mime, fileLength:size, fileName:item.fileName?.slice(0,255),
-    mediaKey:Buffer.from(item.mediaKey), fileSha256:Buffer.from(item.fileSha256),
+  const rawMime = typeof item?.mimetype === 'string' ? item.mimetype.split(';')[0].trim().toLowerCase() : ''
+  const mime = rawMime || defaultMime(kind)
+  const size = declaredSize(item?.fileLength)
+  const kindOk = kind === 'document' || (kind === 'sticker' && mime.startsWith('image/')) || mime.startsWith(kind+'/') || mime === 'application/octet-stream'
+  if (!kindOk || size < 0 || item?.mediaKey?.length !== 32 ||
+      !(item.directPath || item.url)) return
+  const sha = item.fileSha256?.length === 32 ? Buffer.from(item.fileSha256) : undefined
+  return { jid, item:{ mimetype:mime, ...(size > 0 && { fileLength:size }), fileName:item.fileName?.slice(0,255),
+    mediaKey:Buffer.from(item.mediaKey), ...(sha && { fileSha256:sha }),
     directPath:item.directPath?.slice(0,4096), url:item.url?.slice(0,4096) } }
 }
 
@@ -695,12 +774,25 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (!active() || !phone || seen.has(unique)) return
             const body = message.ephemeralMessage?.message || message
             const content = body.documentWithCaptionMessage?.message || body
-            const kind = ['image','audio','video','document'].find(k => content[k + 'Message'])
+            const kind = ['image','audio','video','document','sticker'].find(k => content[k + 'Message'])
             let media = null, text = content.conversation || content.extendedTextMessage?.text || ''
             if (kind) {
               const item = content[kind + 'Message']
-              media = await attachment(lib, kind, item, controller.signal).catch(() => null)
-              text = [item.caption, !media && '[Anexo indisponível, inválido ou acima de 10 MiB]'].filter(Boolean).join('\n')
+              if (!item.viewOnce) {
+                media = await attachment(lib, kind, item, controller.signal).catch(() => null)
+                if (!media && active() && sock.updateMediaMessage && item.mediaKey?.length === 32 && (item.directPath || item.url)) {
+                  try {
+                    const updated = await limited(sock.updateMediaMessage({ key, message: { [kind + 'Message']: { ...item } } }), 15000)
+                    const fresh = (updated?.message || {})[kind + 'Message']
+                    if (active() && fresh) {
+                      media = await attachment(lib, kind, { ...item, url: fresh.url || item.url, directPath: fresh.directPath || item.directPath }, controller.signal).catch(() => null)
+                    }
+                  } catch {}
+                }
+                if (!media && history) enqueue([msg])
+              }
+              const nameHint = String(item.fileName || '').split(/[\\/]/).pop().slice(0, 120)
+              text = [item.caption, !media && (nameHint ? `[Anexo indisponível: ${nameHint}]` : '[Anexo indisponível]')].filter(Boolean).join('\n')
             }
             if (!active() || (!media && !text.trim())) return
             remember({ phone, external:key.id, direction:key.fromMe ? 'out' : 'in', at })
@@ -837,8 +929,8 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     },
     async sendMedia(phone, { data, mime, name, caption = '', ptt = false, quoted = null } = {}) {
       if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
-      if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !Buffer.isBuffer(data) || !data.length || data.length > 10485760)
-        throw new Error('Anexo inválido ou acima de 10 MiB')
+      if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !Buffer.isBuffer(data) || !data.length)
+        throw new Error('Anexo inválido')
       const rawMime = String(mime || 'application/octet-stream').trim().toLowerCase()
       const baseMime = rawMime.split(';')[0].trim()
       const cleanName = String(name || 'arquivo').replace(/[\\/\r\n\x00-\x1f]/g, '_').slice(0, 200) || 'arquivo'
@@ -855,7 +947,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         payload = { document: data, mimetype: baseMime || 'application/octet-stream', fileName: cleanName, ...(cap ? { caption: cap } : {}) }
       }
       try {
-        return await transmit(phone,payload,quoted,45000)
+        return await transmit(phone,payload,quoted,300000)
       } catch { throw new Error('Falha ao enviar anexo. Confira no celular antes de repetir.') }
     }
   }

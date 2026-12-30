@@ -65,6 +65,8 @@ function createArchiveApi({db,archive,channel,requireOnline,visible,requireChat,
       try{page=around===null?archive.page(phone,params.get('before'),100,q):archive.around(phone,around)}
       catch(e){if(e instanceof RangeError)requireValue(false);throw e}
       page.messages=page.messages.filter(publicMessage)
+      const pendingIds=page.messages.filter(m=>!m.media&&m.recoverable&&m.id).map(m=>m.id)
+      if(pendingIds.length)archive.prefetch?.(phone,pendingIds,channel)
       return json(200,page)
     }
     const match=p.match(/^\/api\/archive-media\/([\w-]{1,128})$/)

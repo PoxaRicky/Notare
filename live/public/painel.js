@@ -117,7 +117,7 @@ let ghostMode=false
 let emojiOpenScope=''
 let privateChatView=null
 let waContactView=null
-let waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,token:0,allToken:0}
+let waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,mediaSyncedAt:0,token:0,allToken:0}
 let waSearchStore={query:'',contacts:[],messages:[],more:false,nextOffset:0,loading:false,loadingMore:false,error:'',hasMessagesContract:false,token:0}
 let waSearchAbort=new AbortController(),searchJumpToken=0
 const searchMessageMap=new Map()
@@ -574,7 +574,7 @@ function resetWaSessionState({clearDom=true,closeDialogs=true}={}){
   stopRecording(true)
   closeLightbox()
   closeNotareGallery()
-  waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,token:waStore.token+1,allToken:waStore.allToken+1}
+  waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,mediaSyncedAt:0,token:waStore.token+1,allToken:waStore.allToken+1}
   searchJumpToken++
   resetWaSearch()
   if(closeDialogs)closeConversationDialogs()
@@ -999,7 +999,6 @@ async function startRecording(scope){
     clearInterval(rec.timer)
     if(rec.discard||!chunks.length)return
     const blob=new Blob(chunks,{type:rec.mime})
-    if(blob.size>10485760){notice('Áudio acima do limite de 10 MiB.');return}
     const ext=rec.mime.includes('ogg')?'ogg':rec.mime.includes('mp4')?'m4a':'webm'
     const file=new File([blob],'audio-'+Date.now()+'.'+ext,{type:rec.mime})
     try{
@@ -1028,7 +1027,6 @@ async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=f
   if(!isWaReady())throw Error('WhatsApp desconectado. Conecte o aparelho para enviar anexos.')
   if(busy)throw Error('Aguarde a operação em andamento')
   if(!file||!file.size)throw Error('Selecione um arquivo válido')
-  if(file.size>10485760)throw Error('Arquivo acima do limite de 10 MiB')
   const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   busy=true;version++
   try{
@@ -1732,7 +1730,7 @@ function ensureThreadOverlays(){
     ov.id='drop-overlay'
     ov.className='drop-overlay'
     ov.hidden=true
-    ov.innerHTML=`<div class="drop-overlay-card">${iconSvg('paperclip',26)}<strong>Solte o arquivo para anexar (até 10 MiB)</strong></div>`
+    ov.innerHTML=`<div class="drop-overlay-card">${iconSvg('paperclip',26)}<strong>Solte o arquivo para anexar</strong></div>`
     th.append(ov)
   }
 }
@@ -1854,11 +1852,17 @@ function receive(data,external=false){
     if(hasArchiveContract(state) && waStore.supported && !waStore.loadingAll){
       const waJustReady=!!nextKey && nextKey!==prevKey
       const syncChanged=!!state.wa?.lastSyncAt && state.wa.lastSyncAt!==waStore.lastSyncAt
+      const mediaRev=Number(state.wa?.mediaSyncedAt||0)
+      const mediaChanged=mediaRev>0 && mediaRev!==waStore.mediaSyncedAt
+      if(mediaChanged)waStore.mediaSyncedAt=mediaRev
       if((!waStore.loaded && !waStore.loading) || waJustReady || syncChanged){
         void loadWaContacts(false)
       }
-      if(syncChanged && chatId && inlineHistoryCache.has(chatId)){
+      if((syncChanged || mediaChanged) && chatId && inlineHistoryCache.has(chatId)){
         void loadInlineHistory(chatId,false,{silent:true})
+      }
+      if((syncChanged || mediaChanged) && waContactView && !waContactView.loading){
+        void loadWaContactMessages(false)
       }
     }
   }
@@ -3173,7 +3177,7 @@ function renderWaContactThread(opts={}){
       <input type="file" id="compose-file" hidden>
       <textarea aria-label="Mensagem direta pelo WhatsApp" required maxlength="8192" rows="1" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
       ${ghostStripHtml(sig,' · iniciará o atendimento')}
-      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'wa','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')}<button class="primary">Enviar</button></div>
+      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'wa','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo"')}<button class="primary">Enviar</button></div>
     </form>`
     const ta=$('#wa-compose textarea')
     ta.oninput=()=>autoGrowTextarea(ta)
@@ -3184,7 +3188,6 @@ function renderWaContactThread(opts={}){
     if(fInput)fInput.onchange=()=>{
       const file=fInput.files?.[0];fInput.value=''
       if(!file)return
-      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
       pendingFile=file;renderComposerBars()
     }
     renderComposerBars()
@@ -3429,7 +3432,7 @@ function thread(opts={}){
       <input type="file" id="compose-file" hidden>
       <textarea aria-label="${note?'Nota interna':'Mensagem'}" required maxlength="8192" rows="1" name="text" placeholder="${note?'Visível apenas à equipe':'Escreva ao cliente, digite / para modelos ou cole uma imagem (Ctrl+V)…'}"></textarea>
       ${signHint}
-      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('toggleEmoji',iconSvg('smile'),'main','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')+btn('toggleSlash','/','','icon-btn slash-trigger','aria-label="Modelos rápidos (/)" title="Modelos rápidos (/)"')+btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo (até 10 MiB)"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
+      <div class="row">${btn('mode',note?'Voltar à mensagem':'Nota interna')}${note?'':btn('toggleEmoji',iconSvg('smile'),'main','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')+btn('toggleSlash','/','','icon-btn slash-trigger','aria-label="Modelos rápidos (/)" title="Modelos rápidos (/)"')+btn('pickFile',iconSvg('paperclip'),'main','icon-btn','aria-label="Anexar arquivo" title="Anexar arquivo"')+btn('recStart',iconSvg('mic'),'main','icon-btn','aria-label="Gravar áudio" title="Gravar áudio"')}<button class="primary">${note?'Salvar nota':'Enviar'}</button></div></form>`
     const ta=$('#compose textarea')
     const savedDraft=drafts.get(c.id+':'+mode)||''
     if(savedDraft){ta.value=savedDraft;autoGrowTextarea(ta)}
@@ -3444,7 +3447,7 @@ function thread(opts={}){
     ta.onpaste=e=>{
       if(mode==='note')return
       const file=[...(e.clipboardData?.files||[])][0]
-      if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{pendingFile=file;renderComposerBars()}}
+      if(file){e.preventDefault();pendingFile=file;renderComposerBars()}
     }
     ta.onkeydown=e=>{
       if(slashOpen&&mode==='send'){
@@ -3465,7 +3468,6 @@ function thread(opts={}){
       const file=fInput.files?.[0]
       fInput.value=''
       if(!file)return
-      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
       pendingFile=file
       renderComposerBars()
     }
@@ -3938,13 +3940,13 @@ function renderArchiveFooter(sel,linkedChat){
       <input type="file" id="archive-file" hidden>
       <textarea aria-label="Mensagem no acervo" required maxlength="8192" rows="1" name="text" placeholder="Escreva para enviar direto pelo WhatsApp…"></textarea>
       ${ghostStripHtml(sig,suffix)}
-      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'archive','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo (até 10 MiB)"')}${btn('recStart',iconSvg('mic'),'archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
+      <div class="row">${btn('toggleEmoji',iconSvg('smile'),'archive','icon-btn','aria-label="Inserir emoji" title="Emojis rápidos"')}${btn('pickFile',iconSvg('paperclip'),'archive','icon-btn','aria-label="Anexar arquivo no acervo" title="Anexar arquivo"')}${btn('recStart',iconSvg('mic'),'archive','icon-btn','aria-label="Gravar áudio no acervo" title="Gravar áudio"')}<button class="primary">Enviar</button></div>
     </form>`
     const ta=$('#archive-compose textarea')
     ta.oninput=()=>autoGrowTextarea(ta)
     ta.onpaste=e=>{
       const file=[...(e.clipboardData?.files||[])][0]
-      if(file){e.preventDefault();if(file.size>10485760)notice('Arquivo acima de 10 MiB');else{archivePendingFile=file;renderComposerBars()}}
+      if(file){e.preventDefault();archivePendingFile=file;renderComposerBars()}
     }
     ta.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
@@ -3957,7 +3959,6 @@ function renderArchiveFooter(sel,linkedChat){
       const file=fInput.files?.[0]
       fInput.value=''
       if(!file)return
-      if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
       archivePendingFile=file
       renderComposerBars()
     }
@@ -5169,7 +5170,6 @@ if(threadEl){
     const file=[...(e.dataTransfer?.files||[])][0]
     if(!file)return
     e.preventDefault()
-    if(file.size>10485760){notice('Arquivo acima do limite de 10 MiB.');return}
     pendingFile=file
     renderComposerBars()
     notice('Arquivo pronto para envio: '+file.name)

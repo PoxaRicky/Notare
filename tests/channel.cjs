@@ -129,18 +129,32 @@ test('filtra histórico, grupos, eco, duplicatas e LID sem identidade ou conflit
   assert.deepEqual(messages.map(m => [m.id,m.phone,m.at]),[['a',phone,100000],['alt','5511999990001',100000]])
 })
 
-test('valida assinatura, tamanho declarado e fluxo, neutraliza caminho', async t => {
+test('valida assinatura, tamanho declarado e fluxo, neutraliza caminho e aceita documentos/mídias grandes', async t => {
   const { receive, messages, downloads, ev } = await setup(t)
   ev.emit('connection.update',{connection:'open'})
   const bytes = Buffer.from('%PDF-1.7\n%%EOF')
-  const doc = (id, fileLength, data = bytes) => msg(id,jid,{ documentMessage:{
-    bytes:data, fileName:'../../teste.exe', fileLength, mimetype:'application/pdf' } })
-  receive(doc('1',bytes.length),doc('2',10485761),doc('3',4),doc('4',5,Buffer.from('falso')))
+  const docxBytes = Buffer.from('PK\x03\x04conteudo-docx')
+  const bigBytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(11 * 1024 * 1024, 0x20), Buffer.from('\n%%EOF')])
+  const stickerBytes = Buffer.from('RIFF0000WEBPxxxx')
+  const doc = (id, fileLength, data = bytes, extra = {}) => msg(id,jid,{ documentMessage:{
+    bytes:data, fileName:'../../teste.exe', fileLength, mimetype:'application/pdf', ...extra } })
+  receive(
+    doc('1',bytes.length),
+    doc('2',bigBytes.length,bigBytes,{fileName:'escritura-grande.pdf'}),
+    doc('3',4),
+    doc('4',5,Buffer.from('falso')),
+    doc('5',docxBytes.length,docxBytes,{fileName:'minuta.docx',mimetype:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),
+    msg('6',jid,{ stickerMessage:{ bytes:stickerBytes, fileLength:stickerBytes.length, mimetype:'image/webp' } })
+  )
   await tick()
-  assert.equal(downloads.length,3)
+  assert.equal(downloads.length,6)
   assert.deepEqual(messages[0].media,{ name:'teste.pdf', mime:'application/pdf', data:bytes })
-  assert.equal(messages.length,4)
-  assert.ok(messages.slice(1).every(m => !m.media && m.text.includes('indisponível')))
+  assert.equal(messages[1].media.name,'escritura-grande.pdf')
+  assert.equal(messages[1].media.data.length,bigBytes.length)
+  assert.ok(!messages[2].media && messages[2].text.includes('indisponível'))
+  assert.ok(!messages[3].media && messages[3].text.includes('indisponível'))
+  assert.deepEqual(messages[4].media,{ name:'minuta.docx', mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data:docxBytes })
+  assert.deepEqual(messages[5].media,{ name:'anexo.webp', mime:'image/webp', data:stickerBytes })
 })
 
 test('reconecta uma vez, ignora socket antigo e limpa sessão revogada', async t => {
@@ -309,29 +323,34 @@ test('nova sincronização recupera referência privada, renova e persiste sem d
   assert.equal(archive.page(phone).messages.length,1)
 })
 
-test('mídia histórica valida assinatura, hash e limite antes de persistir',async t=>{
+test('mídia histórica valida assinatura e hash sem limitar tamanho e aceita docx/sticker',async t=>{
   const db=new (require('node:sqlite').DatabaseSync)(':memory:')
   t.after(()=>db.close())
   const archive=require('../live/archive.cjs').createArchive(db)
+  const bigVideo=Buffer.concat([Buffer.from('0000ftypisom0000mdat'),Buffer.alloc(11*1024*1024,0)])
   const samples=[
     ['audio','audio/ogg',Buffer.from('OggS----OpusHead')],
     ['video','video/mp4',Buffer.from('0000ftypisom0000mdat')],
     ['image','image/jpeg',Buffer.from('ffd8ff001122ffd9','hex')],
     ['image','image/jpeg',Buffer.from('arquivo inválido')],
     ['image','image/jpeg',Buffer.from('ffd8ff001122ffd9','hex')],
-    ['video','video/mp4',Buffer.from('0000ftypisom0000mdat')]
+    ['video','video/mp4',bigVideo],
+    ['document','application/vnd.openxmlformats-officedocument.wordprocessingml.document',Buffer.from('PK\x03\x04docx')],
+    ['sticker','image/webp',Buffer.from('RIFF0000WEBPxxxx')]
   ]
   const {ev,downloads}=await setup(t,{onHistory:archive.ingest,bytes:item=>samples[+item.directPath.slice(1)][2]})
   ev.emit('connection.update',{connection:'open'})
   ev.emit('messaging-history.set',{messages:samples.map(([kind,mimetype,bytes],i)=>
-    msg(String(i),jid,{[kind+'Message']:{mimetype,mediaKey:Buffer.alloc(32),directPath:'/'+i,
-      fileLength:i===5?10485761:bytes.length,
+    msg(String(i),jid,{[kind+'Message']:{mimetype,fileName:i===6?'contrato.docx':undefined,mediaKey:Buffer.alloc(32),directPath:'/'+i,
+      fileLength:bytes.length,
       fileSha256:i===4?Buffer.alloc(32):require('node:crypto').createHash('sha256').update(bytes).digest()}}))})
   await tick()
   const rows=archive.page(phone).messages
-  assert.deepEqual(rows.filter(r=>r.media).map(r=>r.external).sort(),['0','1','2'])
-  assert.equal(downloads.length,5)
-  assert.equal(rows.find(r=>r.external==='5').recoverable,false)
+  assert.deepEqual(rows.filter(r=>r.media).map(r=>r.external).sort(),['0','1','2','5','6','7'])
+  assert.equal(rows.find(r=>r.external==='5').media.size,bigVideo.length)
+  assert.equal(rows.find(r=>r.external==='6').media.name,'contrato.docx')
+  assert.equal(rows.find(r=>r.external==='7').media.mime,'image/webp')
+  assert.equal(downloads.length,8)
 })
 
 test('histórico tenta LID após telefone e só limita após sucesso',async t=>{

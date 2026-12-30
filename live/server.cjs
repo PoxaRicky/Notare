@@ -210,8 +210,16 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       c.tags=JSON.parse(c.tags)
       c.messages=all('SELECT id,at,direction,text,userId,authorName,authorJobTitle,unsigned,status,media,external,replyTo,editedAt,deletedAt FROM messages WHERE chatId=? ORDER BY at,rowid',c.id)
         .map(m=>{
-          const media=JSON.parse(m.media)
-          return {...m,unsigned:!!m.unsigned,media,replyTo:JSON.parse(m.replyTo||"null"),canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
+          let media=JSON.parse(m.media)
+          let text=m.text
+          if(!media&&!m.deletedAt&&m.external&&m.direction!=='note'){
+            const recovered=archive.mediaByExternal?.(c.phone,m.direction,m.external)
+            if(recovered){
+              media=recovered
+              text=String(text||'').replace(/^\[Anexo indisponível[^\]]*\]\s*/,'')
+            }
+          }
+          return {...m,text,unsigned:!!m.unsigned,media,replyTo:JSON.parse(m.replyTo||"null"),canEdit:editableMsg(me,m,c),canDelete:deletableMsg(me,m,c)}
         })
       describeWaiting(c,c.messages)
       c.records=all('SELECT value FROM records WHERE chatId=?',c.id).map(r=>JSON.parse(r.value))
@@ -242,12 +250,13 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     })
     return {allActive,me:staff.find(u=>u.id===me.id),sectors:sectorList(),ranking:flow.ranking(),users:staff,chats,
       shortcuts:all('SELECT * FROM shortcuts').filter(c=>visible(me,c)),settings:settings(),
-      wa:{...wa,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
+      wa:{...wa,mediaSyncedAt:wa.status==='online'?mediaSyncedAt:0,qr:admin?wa.qr:null,typing:wa.typing.filter(p=>rows.some(c=>c.phone===p))},
       audit:admin?all('SELECT * FROM audit WHERE accountPhone=active_account() ORDER BY rowid DESC LIMIT 500'):[]}
   }
-  let historyTimer
-  function historyChanged(){
+  let historyTimer, mediaSyncedAt = 0
+  function historyChanged(mediaSaved=false){
     if(stopped)return
+    if(mediaSaved)mediaSyncedAt=Date.now()
     clearTimeout(historyTimer)
     historyTimer=setTimeout(()=>broadcast(),800)
   }
@@ -301,7 +310,21 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       wa={status:online?'online':status==='online'?'offline':status||'offline',qr,error,
         accountPhone:online?accountPhone:'',sessionId:online?sessionId:'',
         typing:online?Array.from(update.typing||[]):[],syncing:online?!!update.syncing:false,
-        syncedChats:online?update.syncedChats:0,syncedMessages:online?update.syncedMessages:0,lastSyncAt:online?update.lastSyncAt:null}
+        syncedChats:online?update.syncedChats:0,syncedMessages:online?update.syncedMessages:0,lastSyncAt:online?update.lastSyncAt:null,
+        mediaSyncedAt:online?mediaSyncedAt:0}
+      if(online){
+        const ctx=wa
+        archive.resumeDownloads?.({
+          async downloadArchive(row,retry){
+            if(!current(ctx))return null
+            const result=await channel.downloadArchive?.(row,retry)
+            return current(ctx)?result:null
+          }
+        })
+      }else{
+        mediaSyncedAt=0
+        archive.resumeDownloads?.(null)
+      }
       broadcast()
     },
     onReceipt:receive})
@@ -398,7 +421,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
   const quoted=m=>({quoted:{external:m.external,fromMe:m.direction==='out',text:m.text}})
   async function deliverMedia(c,{data,mime,name,caption='',ptt=false,unsigned=false,replyToMeta=null},uid){
     check(typeof channel.sendMedia==='function',501,'Envio de mídia indisponível no canal')
-    check(Buffer.isBuffer(data)&&data.length>0&&data.length<=10485760,400,'Arquivo inválido ou acima de 10 MiB')
+    check(Buffer.isBuffer(data)&&data.length>0,400,'Arquivo inválido ou vazio')
     const ctx=requireOnline()
     const id=uuid(), mediaId=uuid()
     const u=get('SELECT name,jobTitle,signature FROM users WHERE id=?',uid)
@@ -494,7 +517,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       }
       let media=null,text=String(m.text||'').slice(0,65536)
       const a=m.media
-      if(a && Buffer.isBuffer(a.data) && a.data.length<=10485760){
+      if(a && Buffer.isBuffer(a.data) && a.data.length>0){
         media={id:uuid(),name:String(a.name||'arquivo').slice(0,200),mime:String(a.mime||'application/octet-stream').slice(0,100),size:a.data.length}
         run('INSERT INTO media VALUES(?,?,?)',media.id,c.id,a.data)
       } else if(a) text+=' [Anexo recusado]'
@@ -891,7 +914,7 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         if(chatIdParam)owned(u,chatIdParam)
         const chunks=[]
         let size=0
-        for await(const chunk of req){size+=chunk.length;check(size<=10485760,413,'Arquivo acima do limite de 10 MiB');chunks.push(chunk)}
+        for await(const chunk of req){size+=chunk.length;chunks.push(chunk)}
         requireOnline(requestContext)
         check(size>0,400,'Arquivo vazio')
         const c=chatIdParam?owned(u,chatIdParam):resolveArchiveTarget(u,phoneParam,searchParams.get('name')||'',true)
@@ -937,6 +960,8 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
           try{page=archive.page(c.phone,searchParams.get('before'),100)}
           catch(e){if(e instanceof RangeError)check(false);throw e}
           page.messages=page.messages.filter(m=>m.direction!=='in'||!get('SELECT 1 FROM survey_inputs WHERE external=?',m.external))
+          const pendingIds=page.messages.filter(m=>!m.media&&m.recoverable&&m.id).map(m=>m.id)
+          if(pendingIds.length)archive.prefetch?.(c.phone,pendingIds,channel)
           return json(200,page)
         }
         if(p==='/api/photo'){

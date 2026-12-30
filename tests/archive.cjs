@@ -212,3 +212,29 @@ test('contexto inclui alvo antigo com empate e rejeita outro telefone ou conta',
   owner='5511888882222'
   assert.throws(()=>a.around(phone,target.id),RangeError)
 })
+
+test('retoma downloads pendentes já sincronizados, faz prefetch ao abrir e resolve por external',async t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let owner='5511888881111'
+  let mediaSignals=0
+  const a=createArchive(db,saved=>{if(saved)mediaSignals++},()=>owner)
+  a.ingest([
+    {phone,external:'ext-doc',at:1000,direction:'in',kind:'document',text:'[Documento indisponível]\nminuta.docx',reference:Buffer.from('ref-1')},
+    {phone,external:'ext-big',at:2000,direction:'in',kind:'video',text:'[Vídeo indisponível]',reference:Buffer.from('ref-2')}
+  ])
+  assert.equal(a.page(phone).messages.every(m=>!m.media&&m.recoverable),true)
+  const big=Buffer.alloc(11*1024*1024,0x41)
+  const channel={async downloadArchive(meta){
+    if(meta.external==='ext-doc')return {data:Buffer.from('PK\x03\x04docx'),mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',name:'minuta.docx'}
+    return {data:big,mime:'video/mp4',name:'video.mp4'}
+  }}
+  a.resumeDownloads(channel)
+  for(let i=0;i<60&&a.page(phone).messages.some(m=>!m.media);i++)await new Promise(r=>setTimeout(r,20))
+  const msgs=a.page(phone).messages
+  assert.equal(msgs.every(m=>!!m.media&&!m.recoverable),true)
+  assert.equal(msgs.find(m=>m.external==='ext-doc').media.name,'minuta.docx')
+  assert.equal(msgs.find(m=>m.external==='ext-big').media.size,big.length)
+  assert.equal(a.mediaByExternal(phone,'in','ext-doc')?.name,'minuta.docx')
+  assert.ok(mediaSignals>=2)
+})

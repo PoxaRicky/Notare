@@ -73,7 +73,13 @@ function standalone(db,has,foldSql) {
     return (a && (!b || a.at <= b.at) ? a : b) || null
   }
   const name = db.prepare('SELECT name FROM wa_names WHERE phone=?')
-  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,available,oldest,name,privacy}
+  const pendingRows = db.prepare(`SELECT a.phone,a.id,a.at FROM wa_archive a
+    JOIN wa_files f ON f.id=a.id WHERE f.data IS NULL AND f.ref IS NOT NULL
+    ORDER BY a.at DESC,a.id DESC LIMIT ?`)
+  const findByExternal = db.prepare(`SELECT a.id,f.mime,f.name,length(f.data) AS size
+    FROM wa_archive a JOIN wa_files f ON f.id=a.id
+    WHERE a.phone=? AND a.direction=? AND a.external=? AND f.data IS NOT NULL`)
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,available,oldest,name,privacy,pendingRows,findByExternal}
 }
 
 // Unattributed tables stay untouched. Never infer ownership from a contact or external ID.
@@ -206,7 +212,13 @@ function partitioned(db,has,foldSql) {
     FROM wa_history l LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
     WHERE ${allowed} AND instr(${foldSql}(l.text),$term)
     ORDER BY l.at DESC,l.id DESC LIMIT $limit OFFSET $offset`)
-  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest,name,privacy:restrictOwner}
+  const pendingRows = db.prepare(`SELECT a.phone,a.id,a.at FROM wa_history a ${join}
+    WHERE a.account=? AND f.data IS NULL AND f.ref IS NOT NULL
+    ORDER BY a.at DESC,a.id DESC LIMIT ?`)
+  const findByExternal = db.prepare(`SELECT a.id,f.mime,f.name,length(f.data) AS size
+    FROM wa_history a ${join}
+    WHERE a.account=? AND a.phone=? AND a.direction=? AND a.external=? AND f.data IS NOT NULL`)
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest,name,privacy:restrictOwner,pendingRows,findByExternal}
 }
 
 function createArchive(db,onChange=()=>{},getAccountPhone) {
@@ -222,7 +234,7 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return typeof value==='string' && /^[1-9]\d{6,14}$/.test(value) ? value : ''
   }
   const scope = owner => scoped ? [owner] : []
-  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest:first,name,privacy}
+  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,updateIdentity,boundary,contacts,messages,exists,available,oldest:first,name,privacy,pendingRows,findByExternal}
     = (scoped ? partitioned : standalone)(db,has,foldSql)
   function oldest(phone) {
     if (!scoped) return first(phone)
@@ -273,26 +285,55 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return result ? {...result,data:Buffer.from(result.data)} : null
   }
 
+  function mediaByExternal(phone,direction,external) {
+    const owner = account()
+    if (owner==='' || !external) return null
+    const row = findByExternal.get(...scope(owner),phone,direction,external)
+    return row ? {id:row.id,name:row.name,mime:row.mime,size:row.size,url:'/api/archive-media/'+row.id} : null
+  }
+
   // Keep the queue lightweight. Only active jobs load private references.
-  const pending = new Map(), queue = []
-  let active = 0
+  const pending = new Map(), queue = [], attempted = new Set()
+  let active = 0, resumeChannel = null, resumeOwner = ''
+  function clearAttempted(owner) {
+    if (resumeOwner !== owner) {
+      resumeOwner = owner
+      attempted.clear()
+    }
+  }
   async function download(owner,phone,id,loader) {
     if (owner!==account()) return false
     const row = lookup.get(...scope(owner),phone,id)
     if (!row || row.saved) return !!row?.saved
     const {ref,...meta} = row
     const result = await loader({...meta,reference:Buffer.from(ref)})
-    if (owner!==account() || !result || !Buffer.isBuffer(result.data) || !result.data.length || result.data.length>10485760) return false
+    if (owner!==account() || !result || !Buffer.isBuffer(result.data) || !result.data.length) return false
     return !!saveData.run(result.data,result.mime,result.name,...scope(owner),id).changes
   }
+  function refillBackground() {
+    if (!resumeChannel || queue.length >= 24) return
+    const owner = account()
+    if (!owner || owner !== resumeOwner) return
+    const candidates = pendingRows.all(...scope(owner), 120)
+    let added = 0
+    for (const row of candidates) {
+      const key = JSON.stringify([owner,row.phone,row.id])
+      if (attempted.has(key) || pending.has(key)) continue
+      attempted.add(key)
+      schedule(owner,row.phone,row.id,r=>resumeChannel.downloadArchive(r,true),false,row.at)
+        .then(saved=>{ if (saved && owner===account()) onChange(true) })
+      if (++added >= 40) break
+    }
+  }
   function pump() {
-    while (active<3 && queue.length) {
+    while (active<4 && queue.length) {
       const {owner,phone,id,loader,resolve,key} = queue.shift()
       active++
       download(owner,phone,id,loader).catch(()=>false).then(saved=>{
         active--
         pending.delete(key)
         resolve(saved)
+        if (!queue.length) refillBackground()
         pump()
       })
     }
@@ -329,9 +370,36 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
   async function recover(phone,id,channel) {
     const owner = account()
     if (owner==='') return false
-    const previous = pending.get(JSON.stringify([owner,phone,id]))
+    const key = JSON.stringify([owner,phone,id])
+    attempted.delete(key)
+    const previous = pending.get(key)
     if (previous && await previous) return owner===account()
-    return schedule(owner,phone,id,row=>channel.downloadArchive(row,true),true)
+    const saved = await schedule(owner,phone,id,row=>channel.downloadArchive(row,true),true)
+    if (saved && owner===account()) onChange(true)
+    return saved
+  }
+  function prefetch(phone,ids,channel) {
+    const owner = account()
+    if (owner==='' || !channel?.downloadArchive || !Array.isArray(ids) || !ids.length) return
+    clearAttempted(owner)
+    for (const id of ids.slice(0, 30)) {
+      if (typeof id !== 'string' || !id) continue
+      const key = JSON.stringify([owner,phone,id])
+      if (attempted.has(key) || pending.has(key)) continue
+      attempted.add(key)
+      schedule(owner,phone,id,row=>channel.downloadArchive(row,true),true)
+        .then(saved=>{ if (saved && owner===account()) onChange(true) })
+    }
+  }
+  function resumeDownloads(channel) {
+    const owner = account()
+    if (!owner || !channel?.downloadArchive) {
+      resumeChannel = null
+      return
+    }
+    clearAttempted(owner)
+    resumeChannel = channel
+    refillBackground()
   }
 
   function ingest(batch) {
@@ -368,8 +436,8 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
       throw err
     }
     jobs.sort((a,b)=>b[4]-a[4])
-    for (const job of jobs) schedule(owner,...job).then(saved=>{if(saved && owner===account())onChange()})
-    if(count||named)onChange()
+    for (const job of jobs) schedule(owner,...job).then(saved=>{if(saved && owner===account())onChange(true)})
+    if(count||named)onChange(false)
     return count
   }
   function page(phone, before, limit=50, q='') {
@@ -413,7 +481,7 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return {contacts,more:rows.length>size}
   }
 
-  return { ingest, page, oldest, list, media, recover, contactName, hasContact, identity, search, around }
+  return { ingest, page, oldest, list, media, mediaByExternal, recover, prefetch, resumeDownloads, contactName, hasContact, identity, search, around }
 }
 
 module.exports = { createArchive }
