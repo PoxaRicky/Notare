@@ -50,12 +50,13 @@ async function start(){
     console.log('Notare · '+(options.origin||process.env.NOTARE_ORIGIN||'http://127.0.0.1:'+port))
     if(team) timer=team.schedule()
     if(lan)stopLan=require('../deploy/pilot-lan.cjs').startLan(server,lan)
-    if(pilot&&process.argv.includes('--retomar')){
-      server.resumePilot().catch(()=>console.error('Não foi possível retomar o vínculo. Confira Configurações.'))
+    const pair=process.argv.includes('--parear')
+    if(pilot&&(pair||process.argv.includes('--retomar'))){
+      server.resumePilot({pair}).catch(()=>console.error('Não foi possível retomar o vínculo. Confira Configurações.'))
       let attempts=0
       const monitor=setInterval(()=>{
-        const status=server.channelStatus()
-        if(status==='online'||++attempts>=20){
+        const status=server.pairingReady()?'QR disponível em Configurações':server.channelStatus()
+        if(server.pairingReady()||status==='online'||++attempts>=20){
           console.log('WhatsApp:',status)
           clearInterval(monitor)
         }

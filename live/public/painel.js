@@ -4358,6 +4358,25 @@ async function click(cmd,id,btnEl){
   }
   const question={disconnect:'Desconectar o WhatsApp da equipe?',close:'Encerrar atendimento?'}[cmd]
   if(question&&!confirm(question))return
+  if(cmd==='disconnect'||cmd==='connect'){
+    if(busy)return notice('Aguarde a operação em andamento.')
+    const button=document.querySelector('#channel [data-do="'+cmd+'"]')
+    if(button){
+      button.disabled=true
+      button.textContent=cmd==='disconnect'?'Desconectando…':'Preparando QR Code…'
+    }
+    try{
+      await act({action:cmd})
+      if(cmd==='disconnect')notice('WhatsApp desconectado. Clique em Conectar para gerar outro QR Code.')
+    }finally{
+      if(button?.isConnected){
+        button.disabled=false
+        button.textContent=cmd==='disconnect'?'Desconectar':'Conectar'
+        void refresh()
+      }
+    }
+    return
+  }
   if(['claim','close','reopen'].includes(cmd)&&!c)return
   await act({action:cmd,...(id?{id}:['claim','close','reopen'].includes(cmd)?{chatId:c.id}:{})})
 }

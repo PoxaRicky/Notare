@@ -156,6 +156,18 @@ test('close preserva credenciais e disconnect desvincula', async t => {
   await assert.rejects(fs.stat(dir),{ code:'ENOENT' })
 })
 
+test('novo vínculo não espera a limpeza nem perde os arquivos da nova sessão',async t=>{
+  const {channel,dir,sockets}=await setup(t)
+  await Promise.all(Array.from({length:140},(_,i)=>fs.writeFile(path.join(dir,'old-'+i),'old')))
+  await channel.disconnect()
+  await channel.connect()
+  assert.equal(sockets.length,2)
+  await fs.writeFile(path.join(dir,'old-1'),'new')
+  await channel.close()
+  assert.equal(await fs.readFile(path.join(dir,'old-1'),'utf8'),'new')
+  await assert.rejects(fs.stat(path.join(dir,'old-2')),{code:'ENOENT'})
+})
+
 test('desconexão manual cancela reconexão pendente', async t => {
   t.mock.timers.enable({ apis:['setTimeout'] })
   const { channel, sockets, ev, states } = await setup(t)

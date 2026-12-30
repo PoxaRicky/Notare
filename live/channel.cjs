@@ -366,7 +366,31 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
   async function erase() {
     resetAccount('')
     report()
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })
+    // A linked device can accumulate hundreds of thousands of files. Retire
+    // the directory before allowing the next pairing to reuse its name.
+    const retired=path.join(path.dirname(dir),'.notare-retired-'+randomUUID())
+    const remove={recursive:true,force:true,maxRetries:3}
+    try { await fs.rename(dir,retired) }
+    catch(error) {
+      if(error.code==='ENOENT')return
+      // Never reuse credentials if Windows still has the directory locked.
+      await fs.rm(dir,remove)
+      return
+    }
+    void (async()=>{
+      const entries=await fs.opendir(retired)
+      let batch=[]
+      for await(const entry of entries){
+        if(!entry.isFile())continue
+        batch.push(path.join(retired,entry.name))
+        if(batch.length===64){
+          await Promise.all(batch.map(file=>fs.unlink(file)))
+          batch=[]
+        }
+      }
+    })().catch(()=>{}).then(()=>fs.rm(retired,remove)).catch(()=>{
+      console.error('Não foi possível concluir a limpeza da sessão desvinculada.')
+    })
   }
   async function start() {
     if (!wanted || socket) return

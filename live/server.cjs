@@ -997,10 +997,11 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       json(e.codeHTTP||500,{error:e.codeHTTP?e.message:'Erro interno'})
     }
   })
-  server.resumePilot=async()=>{
-    if(!fs.existsSync(path.join(home,'session','creds.json')))return
+  server.resumePilot=async({pair=false}={})=>{
+    if(!pair&&!fs.existsSync(path.join(home,'session','creds.json')))return
     await channel.connect()
   }
+  server.pairingReady=()=>wa.status==='connecting'&&Boolean(wa.qr)
   server.channelStatus=()=>wa.status
   server.shutdown=async()=>{
     clearInterval(timer)
