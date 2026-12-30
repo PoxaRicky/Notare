@@ -77,7 +77,9 @@ nav button[aria-pressed=true] .nav-count{background:#ffffff2e;color:white}
 .wa-progress-fill{display:block;height:100%;border-radius:inherit;background:#111318;transition:width .22s ease}
 .wa-progress-track.is-indeterminate .wa-progress-fill{width:38%;animation:nt-indet 1.2s ease-in-out infinite}
 @keyframes nt-indet{0%{transform:translateX(-110%)}100%{transform:translateX(280%)}}
-.wa-all-done{font-size:11.5px;color:#047857;background:#e6f9f0;border:1px solid #bce8d1;padding:5px 10px;border-radius:999px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.wa-all-done{display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:#047857;background:#e6f9f0;border:1px solid #bce8d1;padding:7px 10px;border-radius:12px;text-align:left;line-height:1.35;font-variant-numeric:tabular-nums}
+.wa-all-done strong{font-size:11.5px;font-weight:650;color:inherit}
+.wa-partial-hint{font-size:11px;color:inherit;opacity:.88;margin:0}
 .wa-quick-filters{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .qf-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:4px 10px;min-height:30px;border-radius:999px;background:var(--paper,#fff);border:1px solid var(--line);color:var(--muted)}
 .qf-chip:hover{background:var(--soft);color:var(--ink)}
@@ -232,6 +234,7 @@ nav button[aria-pressed=true] .nav-count{background:#ffffff2e;color:white}
 .msg-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px}
 .msg-foot{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px;margin-top:5px;color:var(--muted)}
 .rcpt{display:inline-flex;align-items:center;vertical-align:middle;color:#667781}
+.rcpt-sent,.rcpt-delivered{color:#667781}
 .rcpt-read{color:#0284c7}
 .rcpt-failed{color:#dc2626}
 .rcpt-pending{color:#8696a0}
@@ -476,7 +479,7 @@ html.night .bubble.out.auto{background:#262b33;border-color:var(--line);color:#e
 html.night .bubble.note,html.night #compose.private textarea{background:#3b3120;border-color:#6b5632;color:#ffe5a8}
 html.night .bubble.hist-wa{border-color:#3a4a55}
 html.night .bubble.deleted{background:#23272e}
-html.night .rcpt{color:#8696a0}
+html.night .rcpt,html.night .rcpt-sent,html.night .rcpt-delivered{color:#8696a0}
 html.night .rcpt-read{color:#53bdeb}
 html.night .rcpt-failed{color:#f87171}
 html.night .resend-btn{background:#4a1d1d;color:#ffb4b4;border-color:#7f2d2d}

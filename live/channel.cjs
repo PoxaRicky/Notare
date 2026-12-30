@@ -54,7 +54,8 @@ function ownPhone(sock, state) {
 }
 
 async function identify(sock, jid, alt) {
-  if (pn(jid)) return pn(jid)
+  if (typeof jid !== 'string') return
+  if (pn(jid)) return pn(alt) && pn(alt) !== pn(jid) ? undefined : pn(jid)
   if (!/^\d+(?::\d+)?@lid$/.test(jid)) return
   const mapped = await sock.signalRepository?.lidMapping?.getPNForLID(jid)
   if (mapped && (!pn(mapped) || (alt && pn(mapped) !== pn(alt)))) return
@@ -144,8 +145,8 @@ function historical(msg, phone) {
   }
 }
 
-async function preview(sock, phone, signal, fetchPhoto) {
-  const url = new URL(await sock.profilePictureUrl(phone + '@s.whatsapp.net','preview',5000))
+async function preview(sock, jid, signal, fetchPhoto) {
+  const url = new URL(await sock.profilePictureUrl(jid,'preview',5000))
   signal.throwIfAborted()
   if (url.protocol !== 'https:' || url.port || url.username || url.password ||
       !/^(?:pps|mmg|media(?:-[a-z0-9-]+)?)\.whatsapp\.net$/.test(url.hostname)) return null
@@ -217,7 +218,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
   const typing = new Map(), seen = new Set(), receipts = new Map()
   const history = typeof onHistory === 'function'
   const anchors = new Map(), recent = new Map(), photos = new Map()
-  const jids = new Map(), ownSent = new Set(), pending = new Set()
+  const jids = new Map(), ownSent = new Map(), sending = new Set(), pending = new Set()
   let syncing = false, syncedChats = 0, syncedMessages = 0, lastSyncAt = null
   function report() {
     onStatus({ ...wa, ...identity, typing: [...typing.keys()], syncing,
@@ -225,12 +226,48 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         { syncedChats, syncedMessages, lastSyncAt }) })
   }
   function cacheJid(phone,jid) {
+    jid = jid.replace(/:\d+@/,'@')
+    if (pn(jid) && jids.get(phone)?.endsWith('@lid')) return
+    if (jids.get(phone) !== jid) photos.delete(phone)
     jids.set(phone,jid)
     if (jids.size > 5000) jids.delete(jids.keys().next().value)
   }
-  function sent(id) {
-    ownSent.add(id)
-    if (ownSent.size > 5000) ownSent.delete(ownSent.values().next().value)
+  async function destination(sock,phone) {
+    const ctx=identity, address=phone+'@s.whatsapp.net'
+    if (!ctx || phone === ctx.accountPhone) throw new Error('Destino sem confirmação')
+    let jid = jids.get(phone)
+    if (!jid) {
+      // After a restart the archive can be opened before any chat event arrives.
+      // Only use a local mapping if it resolves back to this exact peer.
+      const mapping=sock.signalRepository?.lidMapping
+      const lid=await limited(mapping?.getLIDForPN?.(address,{useUSync:false}),5000)
+      if (lid && (!/^\d+@lid$/.test(lid) || await identify(sock,lid) !== phone))
+        throw new Error('Destino sem confirmação')
+      jid=lid || address
+    } else if (await identify(sock,jid,address) !== phone) throw new Error('Destino sem confirmação')
+    if (socket !== sock || identity !== ctx || wa.status !== 'online') throw new Error('Destino sem confirmação')
+    return jid
+  }
+  async function transmit(phone,payload,quoted,timeout) {
+    const sock = socket
+    const jid = await destination(sock,phone)
+    if (socket !== sock) throw new Error()
+    const pendingSend = {phone,early:[],...Promise.withResolvers()}
+    sending.add(pendingSend)
+    try {
+      const result = await limited(sendWithQuote(sock,jid,payload,quoted),timeout)
+      const key = result?.key
+      if (!key?.id || key.fromMe === false || sock !== socket) throw new Error()
+      if (key.remoteJid && key.remoteJid !== jid &&
+          await identify(sock,key.remoteJid,key.remoteJidAlt) !== phone) throw new Error()
+      if (sock !== socket) throw new Error()
+      ownSent.set(key.id,{phone,jid})
+      if (ownSent.size > 5000) ownSent.delete(ownSent.keys().next().value)
+      for (const early of pendingSend.early) if (early.id === key.id) early.apply()
+      remember({ phone, external:key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
+      subscribe(sock,jid)
+      return key.id
+    } finally { sending.delete(pendingSend); pendingSend.resolve() }
   }
   let photoCount = 0
   function remember(row) {
@@ -249,7 +286,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     const entry = { until:Date.now()+10000 }
     photos.set(phone,entry)
     if (photos.size > 100) photos.delete(photos.keys().next().value)
-    entry.value = limited(preview(socket,phone,signal,fetchPhoto),8000).catch(() => null).then(result => {
+    entry.value = limited(destination(socket,phone).then(jid => signal.aborted ? null : preview(socket,jid,signal,fetchPhoto)),8000).catch(() => null).then(result => {
       if (!connection.aborted) photoCount--
       entry.until = Date.now() + (result ? 120000 : 30000)
       return signal.aborted ? null : result
@@ -281,7 +318,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         if (old !== socket || !alternate || (alternate !== jid && !/^\d+(?::\d+)?@lid$/.test(alternate)))
           throw new Error()
         await fetch(alternate)
-        if (old === socket) cacheJid(phone,alternate)
+        // A history fallback does not establish the destination for sends.
       }
       if (old !== socket) throw new Error()
       recent.set(phone,now)
@@ -302,7 +339,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       identity = offline
       mediaKey = null
       photoCount = 0
-      photos.clear(); anchors.clear(); pending.clear()
+      photos.clear(); anchors.clear(); pending.clear(); sending.clear()
     }
     wa = { status, error, qr }
     report()
@@ -343,6 +380,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       const rootKey = history && await archiveKey(dir)
       if (!wanted || token !== generation) return
       const sock = lib.default({ auth: state, logger, markOnlineOnConnect: false,
+        ...(history && lib.Browsers?.windows && { browser:lib.Browsers.windows('Desktop') }),
         syncFullHistory: history, shouldSyncHistoryMessage: () => history,
         shouldIgnoreJid: jid => /@(g\.us|broadcast|newsletter)$/.test(jid) })
       socket = sock
@@ -355,7 +393,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         sock.ev.on(event, data => {
           if (!current()) return
           if (active()) handle(data)
-          else if (!ctx) waiting.push(() => handle(data))
+          else if (!ctx) {
+            const owner = ownPhone(sock,state)
+            waiting.push(() => { if (!owner || owner === ctx.accountPhone) handle(data) })
+          }
         })
       }
       function authenticate() {
@@ -403,10 +444,12 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         }
       })
       const startedAt = Math.floor(Date.now()/1000)*1000
-      async function resolvePhone(jid, alt) {
+      async function resolvePhone(jid, alt, conversation = true) {
+        const ownLid = sock.user?.lid || state.creds?.me?.lid
+        if (ownLid && jid?.replace(/:\d+@/,'@') === ownLid.replace(/:\d+@/,'@')) return
         const phone = await identify(sock,jid,alt)
         if (!active() || !phone || phone === ctx.accountPhone) return
-        cacheJid(phone,jid)
+        if (conversation) cacheJid(phone,jid)
         return phone
       }
       let imports = Promise.resolve()
@@ -424,8 +467,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         if (!history || !active() || !Array.isArray(messages)) return
         const ordered = [...messages].sort((a, b) => (timestamp(b?.messageTimestamp) || 0) - (timestamp(a?.messageTimestamp) || 0))
         imports = imports.then(async () => {
+          const ids = new Set()
           for (let offset=0; offset<ordered.length && active(); offset+=250) {
-            const batch = [], ids = new Set()
+            const batch = []
             for (const msg of ordered.slice(offset,offset+250)) {
               const key = msg?.key
               if (!active()) return
@@ -468,12 +512,14 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               scanned++
               if (!active()) return
               if (!c) continue
-              const name = c.name || c.notify || c.verifiedName
-              const phone = await resolvePhone(c.id || c.remoteJid,c.phoneNumber || c.pnJid).catch(() => null)
+              const name = c.name || c.displayName || c.notify || c.verifiedName || ''
+              const phone = await resolvePhone(c.id || c.remoteJid,c.phoneNumber || c.pnJid,chats).catch(() => null)
               if (!active()) return
               if (!phone) continue
               if (chats) syncedChats++
-              if (name) batch.push({phone,name,contact:true})
+              if (chats) batch.push({phone,name,contact:true,chat:true,
+                at:timestamp(c.conversationTimestamp) || timestamp(c.lastMessageRecvTimestamp)})
+              else if (name) batch.push({phone,name,contact:true})
               if (active() && batch.length === 250) await onHistory(batch.splice(0),ctx)
             }
             if (active() && batch.length) await onHistory(batch,ctx)
@@ -484,7 +530,17 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
           if (!active()) return
           syncing = true
           report()
-          names(chats,true); names(contacts); enqueue(messages)
+          names(chats,true); names(contacts)
+          const combined = Array.isArray(messages) ? [...messages] : []
+          for (const chat of Array.isArray(chats) ? chats : []) {
+            if (!Array.isArray(chat?.messages)) continue
+            for (const item of chat.messages) {
+              const m = item?.key ? item : item?.message
+              if (!m?.key || (m.key.remoteJid && m.key.remoteJid !== chat.id)) continue
+              combined.push({...m,key:{...m.key,remoteJid:chat.id,remoteJidAlt:m.key.remoteJidAlt || chat.pnJid || chat.phoneNumber}})
+            }
+          }
+          enqueue(combined)
           finishSync()
         })
         listen('chats.upsert', chats => names(chats,true))
@@ -503,6 +559,11 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             const phone = await resolvePhone(key.remoteJid,key.remoteJidAlt)
             // Replays from before this session belong only in the archive.
             const at = timestamp(msg.messageTimestamp) || Date.now()
+            // Baileys can emit the local echo before sendMessage returns its ID.
+            if (key.fromMe && sending.size) {
+              await Promise.all([...sending].filter(s=>s.phone===phone).map(s=>s.promise))
+              if (!active()) return
+            }
             if (key.fromMe && (wa.status !== 'online' || at < startedAt || ownSent.has(key.id))) return
             const unique = phone + ':' + key.id
             if (!active() || !phone || seen.has(unique)) return
@@ -524,7 +585,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (!active()) return
             seen.add(unique)
             if (seen.size > 10000) seen.delete(seen.values().next().value)
-            if (active()) subscribe(sock, phone + '@s.whatsapp.net')
+            if (active()) subscribe(sock, jids.get(phone))
           }).catch(staleSafeWarn)
         }
       })
@@ -543,16 +604,29 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
           publish(wa.status, wa.error, wa.qr)
         }).catch(staleSafeWarn)
       })
+      // Direct receipts arrive on messages.update. An ID alone is not proof of delivery.
+      let receiptQueue = Promise.resolve()
       listen('messages.update', updates => {
         for (const { key, update } of updates) {
-          const status = ['failed', null, 'sent', 'delivered', 'read', 'read'][update.status]
-          if (active() && key.fromMe && key.id && status && (pn(key.remoteJid) || /^\d+@lid$/.test(key.remoteJid))) {
-            const previous = receipts.get(key.id)
-            if (previous >= update.status && (update.status !== 0 || previous >= 3 || previous === 0)) continue
-            receipts.set(key.id, update.status)
-            if (receipts.size > 10000) receipts.delete(receipts.keys().next().value)
-            Promise.resolve().then(() => active() && onReceipt({ id: key.id, status },ctx)).catch(staleSafeWarn)
+          const status = ['failed', null, 'sent', 'delivered', 'read', 'read'][update?.status]
+          if (!key?.fromMe || !key.id || !status) continue
+          const apply = () => {
+            receiptQueue = receiptQueue.then(async () => {
+              const target = ownSent.get(key.id)
+              if (!active() || !target) return
+              const alt = key.remoteJid === target.jid ? target.phone+'@s.whatsapp.net' : undefined
+              if (pn(key.remoteJidAlt) && pn(key.remoteJidAlt) !== target.phone) return
+              const phone = await identify(sock,key.remoteJid,key.remoteJidAlt || alt)
+              if (!active() || phone !== target.phone) return
+              const previous = receipts.get(key.id)
+              if (previous >= update.status && (update.status !== 0 || previous >= 3 || previous === 0)) return
+              receipts.set(key.id, update.status)
+              if (receipts.size > 10000) receipts.delete(receipts.keys().next().value)
+              await onReceipt({ id:key.id,status,phone },ctx)
+            }).catch(staleSafeWarn)
           }
+          if (ownSent.has(key.id)) apply()
+          else for (const send of sending) if (send.early.length < 100) send.early.push({id:key.id,apply})
         }
       })
 
@@ -567,7 +641,8 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) ||
         typeof external !== 'string' || !external.trim() || external.length > 512 ||
         (text !== null && (typeof text !== 'string' || !text.trim()))) throw new Error('Mensagem inválida')
-    const remoteJid = phone+'@s.whatsapp.net'
+    const remoteJid = await destination(sock,phone)
+    if (socket !== sock) throw new Error()
     const key = { remoteJid, id:external, fromMe:true }
     const payload = text === null ? { delete:key } : { text, edit:key, linkPreview:null }
     const sent = await limited(sock.sendMessage(remoteJid,payload),30000)
@@ -630,22 +705,14 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     async send(phone, text, opts) {
       if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
       if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !text?.trim()) throw new Error('Destino ou texto inválido')
-      const jid = phone + '@s.whatsapp.net'
       try {
-        const old = socket
-        const result = await limited(sendWithQuote(old, jid, { text, linkPreview: null }, opts?.quoted), 30000)
-        if (!result?.key?.id || old !== socket) throw new Error()
-        sent(result.key.id)
-        remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
-        subscribe(old, jid)
-        return result.key.id
+        return await transmit(phone,{ text, linkPreview: null },opts?.quoted,30000)
       } catch { throw new Error('Envio incerto. Confira no celular antes de repetir.') }
     },
     async sendMedia(phone, { data, mime, name, caption = '', ptt = false, quoted = null } = {}) {
       if (!socket || wa.status !== 'online') throw new Error('WhatsApp desconectado')
       if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) || !Buffer.isBuffer(data) || !data.length || data.length > 10485760)
         throw new Error('Anexo inválido ou acima de 10 MiB')
-      const jid = phone + '@s.whatsapp.net'
       const rawMime = String(mime || 'application/octet-stream').trim().toLowerCase()
       const baseMime = rawMime.split(';')[0].trim()
       const cleanName = String(name || 'arquivo').replace(/[\\/\r\n\x00-\x1f]/g, '_').slice(0, 200) || 'arquivo'
@@ -662,13 +729,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
         payload = { document: data, mimetype: baseMime || 'application/octet-stream', fileName: cleanName, ...(cap ? { caption: cap } : {}) }
       }
       try {
-        const old = socket
-        const result = await limited(sendWithQuote(old, jid, payload, quoted), 45000)
-        if (!result?.key?.id || old !== socket) throw new Error()
-        sent(result.key.id)
-        remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
-        subscribe(old, jid)
-        return result.key.id
+        return await transmit(phone,payload,quoted,45000)
       } catch { throw new Error('Falha ao enviar anexo. Confira no celular antes de repetir.') }
     }
   }

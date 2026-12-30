@@ -99,7 +99,18 @@ function partitioned(db,has,foldSql) {
       ON CONFLICT(account,phone) DO UPDATE SET at=new.at,id=new.id
       WHERE (new.at,new.id)>(wa_latest.at,wa_latest.id);
     END;
+    -- An empty id marks a synced chat without history. Even older backfill
+    -- must replace it on databases already using the original latest trigger.
+    CREATE TRIGGER IF NOT EXISTS wa_history_first_message AFTER INSERT ON wa_history
+    WHEN EXISTS(SELECT 1 FROM wa_latest WHERE account=new.account AND phone=new.phone AND id='')
+    BEGIN
+      UPDATE wa_latest SET at=new.at,id=new.id WHERE account=new.account AND phone=new.phone;
+    END;
   `)
+  const saveChat = db.prepare(`INSERT INTO wa_latest VALUES(?,?,?,'')
+    ON CONFLICT(account,phone) DO UPDATE SET at=excluded.at
+    WHERE wa_latest.id='' AND excluded.at>wa_latest.at`)
+  const exists = db.prepare('SELECT 1 FROM wa_latest WHERE account=? AND phone=?')
   const insert = db.prepare(`INSERT INTO wa_history VALUES(?,?,?,?,?,?,?,?)
     ON CONFLICT(account,phone,direction,external) DO NOTHING`)
   const findRow = db.prepare('SELECT id FROM wa_history WHERE account=? AND phone=? AND direction=? AND external=?')
@@ -133,22 +144,22 @@ function partitioned(db,has,foldSql) {
     : '0'
   // Skip older page offsets using only the latest index before fetching previews.
   const recent = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
-      substr(a.text,1,160) preview,l.id
+      coalesce(substr(a.text,1,160),'') preview,l.id
     FROM (SELECT account,phone,at,id FROM wa_latest WHERE account=?
       ORDER BY at DESC,phone LIMIT ? OFFSET ?) l
-    JOIN wa_history a ON a.account=l.account AND a.id=l.id
+    LEFT JOIN wa_history a ON a.account=l.account AND a.id=l.id
     LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
     ORDER BY l.at DESC,l.phone`)
   const index = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
-      substr(a.text,1,160) preview,l.id
-    FROM wa_latest l JOIN wa_history a ON a.account=l.account AND a.id=l.id
+      coalesce(substr(a.text,1,160),'') preview,l.id
+    FROM wa_latest l LEFT JOIN wa_history a ON a.account=l.account AND a.id=l.id
     LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
     WHERE l.account=$account AND ($sectors IS NULL OR ${acl})
       AND ($term='' OR instr(${foldSql}(n.name),$term) OR instr(l.phone,$phoneTerm)
         OR EXISTS(SELECT 1 FROM wa_history h WHERE h.account=l.account AND h.phone=l.phone
           AND instr(${foldSql}(h.text),$term)))
     ORDER BY l.at DESC,l.phone LIMIT $limit OFFSET $offset`)
-  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,available,oldest,name,privacy:restrictOwner}
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,exists,available,oldest,name,privacy:restrictOwner}
 }
 
 function createArchive(db,onChange=()=>{},getAccountPhone) {
@@ -164,12 +175,17 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     return typeof value==='string' && /^[1-9]\d{6,14}$/.test(value) ? value : ''
   }
   const scope = owner => scoped ? [owner] : []
-  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,available,oldest:first,name,privacy}
+  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,saveChat,exists,available,oldest:first,name,privacy}
     = (scoped ? partitioned : standalone)(db,has,foldSql)
   function oldest(phone) {
     if (!scoped) return first(phone)
     const owner = account()
     return owner ? first.get(owner,phone) || null : null
+  }
+  function hasContact(phone) {
+    const owner = account()
+    if (typeof phone!=='string' || !/^[1-9]\d{6,14}$/.test(phone)) return false
+    return scoped ? !!owner && !!exists.get(owner,phone) : !!oldest(phone)
   }
   function contactName(phone) {
     const owner = account()
@@ -255,10 +271,12 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
     try {
       for (const row of batch) {
         const { phone, external = row?.id, at, direction, text, kind = 'text' } = row || {}
-        if (typeof row?.name==='string' && row.name.trim() && typeof phone==='string' && /^[1-9]\d{6,14}$/.test(phone))
+        if (typeof phone!=='string' || !/^[1-9]\d{6,14}$/.test(phone)) continue
+        if (scoped && row.chat===true)
+          named = !!saveChat.run(owner,phone,Number.isSafeInteger(at) && at>0 ? at : 0).changes || named
+        if (typeof row.name==='string' && row.name.trim())
           named = !!saveName.run(...prefix,phone,row.name.trim().slice(0,160),row.contact?2:1).changes || named
-        if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) ||
-            typeof external !== 'string' || !external.trim() || external.length > 512 ||
+        if (typeof external !== 'string' || !external.trim() || external.length > 512 ||
             !Number.isSafeInteger(at) || at <= 0 || !['in','out'].includes(direction) ||
             typeof text !== 'string' || !text.trim() ||
             !['text','document','image','audio','video','sticker'].includes(kind)) continue
@@ -314,13 +332,13 @@ function createArchive(db,onChange=()=>{},getAccountPhone) {
       : scoped ? index.all({$account:owner,$sectors:sectors,...(privacy?{$viewer:viewer}:{}),$term:term,$phoneTerm:phoneTerm,$limit:size+1,$offset:offset})
       : index.all(term,term,sector===null?null:1,sectors,...(privacy?[viewer,viewer,viewer]:[]),term,term,phoneTerm,size+1,offset)
     const contacts = rows.slice(0,size).map(({id,...c})=>{
-      if (available.get(...scope(owner),id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
+      if (id && available.get(...scope(owner),id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
       return c
     })
     return {contacts,more:rows.length>size}
   }
 
-  return { ingest, page, oldest, list, media, recover, contactName }
+  return { ingest, page, oldest, list, media, recover, contactName, hasContact }
 }
 
 module.exports = { createArchive }

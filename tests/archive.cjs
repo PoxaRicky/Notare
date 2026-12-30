@@ -114,3 +114,37 @@ test('contas separam nomes, buscas, arquivos e cursores sem incorporar dados loc
   assert.equal(legacy.contactName(phone),'Legacy')
   assert.equal(legacy.oldest(phone).at,1)
 })
+
+test('chats sincronizados sem mensagens respeitam conta, acesso, busca e paginação',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE chats(phone,sector);
+    INSERT INTO chats VALUES('5511999990000','a')`)
+  let owner='5511888881111'
+  const a=createArchive(db,undefined,()=>owner)
+  const chat={phone,contact:true,chat:true,name:'',at:300}
+  a.ingest([{phone:other,contact:true,name:'Agenda'},chat])
+  assert.equal(a.hasContact(other),false)
+  assert.equal(a.hasContact(phone),true)
+  assert.equal(a.list().contacts.length,1)
+  assert.equal(a.list().contacts[0].name,phone)
+  assert.equal(a.list().contacts[0].preview,'')
+  assert.equal(a.oldest(phone),null)
+  assert.deepEqual(a.page(phone).messages,[])
+  a.ingest([{...chat,name:'José',at:100},{...chat,phone:other,at:200}])
+  assert.equal(a.list('jose',0,50,['a']).contacts[0].lastAt,300)
+  assert.equal(a.list('',0,50,['b']).contacts.length,0)
+  assert.equal(a.list('',0,1).more,true)
+  assert.equal(a.list('',1,1).contacts[0].phone,other)
+  a.ingest([row('first',50),{...chat,at:400}])
+  assert.equal(a.list('jose').contacts[0].preview,'oi')
+  assert.equal(a.list('jose').contacts[0].lastAt,50)
+  assert.equal(a.hasContact(phone),true)
+  owner='5511888882222'
+  assert.equal(a.hasContact(phone),false)
+  assert.equal(a.list().contacts.length,0)
+  a.ingest([row('first',50)])
+  assert.equal(a.hasContact(phone),true)
+  owner=''
+  assert.equal(a.hasContact(phone),false)
+})

@@ -134,3 +134,93 @@ test('Contas isoladas, sem acesso offline, com callbacks e respostas atrasadas',
   try{assert.equal(verify.prepare('SELECT id FROM unassigned_chats').get().id,'old')}
   finally{verify.close()}
 })
+
+test('Foto do acervo revalida acesso e recibos antecipados respeitam ID e ordem',async t=>{
+  const home=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'notare-receipts-'))
+  const password='Synthetic123',phone='5511999999999'
+  const ctx={accountPhone:'5511111111111',sessionId:'current'}
+  const requested=Promise.withResolvers(),photo=Promise.withResolvers()
+  let hooks,calls=0,cookie=''
+  const receipt=(id,status)=>hooks.onReceipt({id,status},ctx)
+  const image={mime:'image/jpeg',data:Buffer.from('sample')}
+  const server=createServer({home,origin:'',adminPassword:password,createChannel(h){
+    hooks=h
+    return {
+      close(){},
+      profilePhoto(p){
+        calls++
+        if(calls===1)return image
+        requested.resolve(p)
+        return photo.promise
+      },
+      send(p,text){
+        if(text.includes('early')){
+          receipt('text','delivered')
+          receipt('text','sent')
+          receipt('unrelated','read')
+          return 'text'
+        }
+        if(text.includes('no-ack'))return 'unrelated'
+        return 'greeting'
+      },
+      sendMedia(){
+        receipt('media','read')
+        receipt('media','delivered')
+        return 'media'
+      }
+    }
+  }})
+  t.after(async()=>{
+    photo.resolve(null)
+    await server.shutdown()
+    fs.rmSync(home,{recursive:true,force:true})
+  })
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const origin='http://127.0.0.1:'+server.address().port
+  const request=(p,body)=>fetch(origin+'/api/'+p,{headers:{origin,cookie,
+    'content-type':Buffer.isBuffer(body)?'image/png':'application/json'},method:body?'POST':'GET',body})
+  const act=(action,data={})=>request('action',JSON.stringify({action,...data}))
+  const login=async login=>{
+    cookie=''
+    cookie=(await act('login',{login,password})).headers.get('set-cookie').split(';')[0]
+    return cookie
+  }
+  const admin=await login('admin')
+  hooks.onStatus({status:'online',...ctx})
+  const pathPhoto='photo?phone='+phone
+  assert.equal((await request(pathPhoto)).status,404)
+  assert.equal((await request('photo?phone=invalid')).status,400)
+  assert.equal(calls,0)
+  hooks.onHistory([{phone,external:'in',direction:'in',at:10,text:'sync'}],ctx)
+  assert.equal(await (await request(pathPhoto)).text(),'sample')
+  assert.equal((await act('user',{name:'Staff',login:'staff',password,active:true,role:'triagem'})).status,200)
+  const staff=await login('staff')
+  assert.equal((await request(pathPhoto)).status,403)
+  assert.equal(calls,1)
+  await hooks.onMessage({phone,id:'in',at:10,text:'sync'},ctx)
+  const chatId=(await (await request('state')).json()).chats[0].id
+  const pending=request(pathPhoto)
+  assert.equal(await Promise.race([requested.promise,pending.then(r=>r.status)]),phone)
+  cookie=admin
+  assert.equal((await act('claim',{chatId})).status,200)
+  photo.resolve(image)
+  assert.equal((await pending).status,403)
+  cookie=staff
+  assert.equal((await request(pathPhoto)).status,403)
+  cookie=admin
+  assert.equal((await act('send',{chatId,text:'early'})).status,200)
+  assert.equal((await act('send',{chatId,text:'no-ack'})).status,200)
+  assert.equal((await request('send-media?chatId='+chatId,Buffer.from('sample'))).status,200)
+  const statuses=async()=>Object.fromEntries((await (await request('state')).json()).chats[0].messages
+    .filter(m=>m.direction==='out').map(m=>[m.external,m.status]))
+  assert.deepEqual(await statuses(),{greeting:'sent',text:'delivered',unrelated:'sent',media:'read'})
+  receipt('text','read')
+  receipt('unrelated','failed')
+  for(const id of ['text','media'])for(const status of ['failed','sent','delivered','unknown'])receipt(id,status)
+  assert.deepEqual(await statuses(),{greeting:'sent',text:'read',unrelated:'failed',media:'read'})
+  hooks.onStatus({status:'offline'})
+  assert.equal((await request(pathPhoto)).status,503)
+  hooks.onStatus({status:'online',accountPhone:'5522222222222',sessionId:'other'})
+  assert.equal((await request(pathPhoto)).status,404)
+  assert.equal(calls,2)
+})

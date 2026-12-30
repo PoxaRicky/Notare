@@ -77,6 +77,11 @@ function createArchiveApi({db,archive,channel,requireOnline,visible,requireChat,
     audit(u.id,'recoverMedia',chat?.id||null)
     broadcast()
   }
-  return {get,action}
+  function photoPhone(u,phone){
+    access(u,phone)
+    requireValue(archive.hasContact(phone),404,'Contato não encontrado')
+    return phone
+  }
+  return {get,action,photoPhone}
 }
 module.exports={createArchiveApi}

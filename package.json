@@ -17,7 +17,7 @@
     "start": "node whatsapp/qr-server.cjs",
     "cloud": "node whatsapp/server.cjs",
     "diagnostico": "node live/diagnostico.cjs",
-    "test": "node --test tests/store.test.cjs tests/whatsapp.cjs tests/qr.cjs tests/live-api.cjs tests/channel.cjs tests/archive.cjs tests/archive-api.cjs tests/flow.cjs tests/delegation-queue.cjs tests/whatsapp-sync-privacy.cjs tests/tools.cjs tests/backup.cjs tests/diagnostico.cjs tests/account-server.cjs tests/sync-performance.cjs",
+    "test": "node --test tests/store.test.cjs tests/whatsapp.cjs tests/qr.cjs tests/live-api.cjs tests/channel.cjs tests/archive.cjs tests/archive-api.cjs tests/archive-delivery.cjs tests/flow.cjs tests/delegation-queue.cjs tests/whatsapp-sync-privacy.cjs tests/tools.cjs tests/backup.cjs tests/diagnostico.cjs tests/account-server.cjs tests/sync-performance.cjs",
     "test:ui": "node tests/fluxos.cjs && node tests/mobile.cjs && node --test tests/caixa.cjs && node --test tests/painel.cjs tests/ux-flow.cjs tests/ux-archive-actions.cjs tests/ux-delegation.cjs tests/ux-whatsapp-web.cjs tests/login-design.cjs tests/gallery.cjs",
     "live": "node live/start.cjs"
   },

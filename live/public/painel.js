@@ -82,12 +82,12 @@ function formatListTime(ts){
 function receiptSvg(status){
   const label=receipts[status]||''
   if(!label)return ''
-  if(status==='pending')return `<span class="rcpt rcpt-pending" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span>`
-  if(status==='failed')return `<span class="rcpt rcpt-failed" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>`
-  if(status==='sent')return `<span class="rcpt rcpt-sent" title="${esc(label)}" aria-label="${esc(label)}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>`
+  if(status==='pending')return `<span class="rcpt rcpt-pending" data-rcpt="pending" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span>`
+  if(status==='failed')return `<span class="rcpt rcpt-failed" data-rcpt="failed" title="${esc(label)}" aria-label="${esc(label)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>`
+  if(status==='sent')return `<span class="rcpt rcpt-sent" data-rcpt="sent" title="${esc(label)}" aria-label="${esc(label)}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>`
   if(status==='delivered'||status==='read'||status==='played'){
     const cls=status==='delivered'?'rcpt-delivered':'rcpt-read'
-    return `<span class="rcpt ${cls}" title="${esc(label)}" aria-label="${esc(label)}"><svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 6 7 17 2 12"/><polyline points="22 10 12.5 19.5 10.5 17.5"/></svg></span>`
+    return `<span class="rcpt ${cls}" data-rcpt="${esc(status)}" title="${esc(label)}" aria-label="${esc(label)}"><svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 6 7 17 2 12"/><polyline points="22 10 12.5 19.5 10.5 17.5"/></svg></span>`
   }
   return ''
 }
@@ -132,7 +132,10 @@ const drafts=new Map()
 let pendingFile=null,archivePendingFile=null,recorder=null
 const photoCache=new Map()
 const PHOTO_TTL=300000
-let photoSession=0,photoObserver=null
+const PHOTO_CONCURRENCY=3
+const PHOTO_CACHE_MAX=200
+let photoSession=0,photoObserver=null,photoInFlight=0
+const photoQueue=[],photoQueuedSet=new Set()
 
 function waSessionKey(wa=state?.wa){
   if(!wa||wa.status!=='online')return ''
@@ -525,17 +528,43 @@ function allActiveSource(){
     awaitingReply:isChatAwaiting(c),privateToOther:isPrivateToOther(c),canOpen:!isPrivateToOther(c)||admin()
   }))
 }
+function photoTargetOf(c){
+  if(!c||c.noPhoto)return null
+  const cid=typeof c.id==='string'?c.id.trim():''
+  if(cid)return {key:'chat:'+cid,query:'chatId='+encodeURIComponent(cid),chatId:cid}
+  const phone=typeof c.phone==='string'?c.phone.replace(/\D/g,''):''
+  if(/^[1-9]\d{6,14}$/.test(phone))return {key:'phone:'+phone,query:'phone='+encodeURIComponent(phone),chatId:''}
+  return null
+}
+function photoScopedCacheKey(refKey){
+  return `${activeWaKey}::${refKey}`
+}
+function setPhotoCacheEntry(cacheKey,entry){
+  const prev=photoCache.get(cacheKey)
+  if(prev?.url&&prev.url!==entry.url)URL.revokeObjectURL(prev.url)
+  photoCache.delete(cacheKey)
+  photoCache.set(cacheKey,entry)
+  while(photoCache.size>PHOTO_CACHE_MAX){
+    const oldestKey=photoCache.keys().next().value
+    const oldest=photoCache.get(oldestKey)
+    if(oldest?.url)URL.revokeObjectURL(oldest.url)
+    photoCache.delete(oldestKey)
+  }
+}
 function clearPhotos(){
   photoSession++
+  photoInFlight=0
+  photoQueue.length=0
+  photoQueuedSet.clear()
   photoObserver?.disconnect()
   photoObserver=null
   for(const entry of photoCache.values())if(entry.url)URL.revokeObjectURL(entry.url)
   photoCache.clear()
 }
-function applyPhotoToDom(id,url){
-  if(!url)return
-  for(const el of document.querySelectorAll('.avatar[data-photo-chat]')){
-    if(el.dataset.photoChat!==id)continue
+function applyPhotoToDom(refKey,url){
+  if(!url||!refKey)return
+  for(const el of document.querySelectorAll('.avatar[data-photo-key]')){
+    if(el.dataset.photoKey!==refKey)continue
     let img=el.querySelector('img.avatar-img')
     if(!img){
       img=document.createElement('img')
@@ -544,10 +573,10 @@ function applyPhotoToDom(id,url){
       img.loading='lazy'
       img.onerror=()=>{
         img.remove()
-        const cached=photoCache.get(id)
+        const cacheKey=photoScopedCacheKey(refKey)
+        const cached=photoCache.get(cacheKey)
         if(cached?.url===url){
-          URL.revokeObjectURL(url)
-          photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
+          setPhotoCacheEntry(cacheKey,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
         }
       }
       el.append(img)
@@ -555,46 +584,77 @@ function applyPhotoToDom(id,url){
     if(img.src!==url)img.src=url
   }
 }
-async function loadPhoto(id){
-  if(!id||!state||!isWaReady())return
-  const cached=photoCache.get(id)
-  if(cached && cached.until>Date.now()){
-    if(cached.status==='ok'&&cached.url)applyPhotoToDom(id,cached.url)
+async function fetchPhotoJob(job){
+  if(job.sess!==photoSession||job.epoch!==waSessionEpoch||job.waKey!==activeWaKey||!state||!isWaReady())return
+  const cached=photoCache.get(job.cacheKey)
+  if(cached&&cached.until>Date.now()){
+    if(cached.status==='ok'&&cached.url)applyPhotoToDom(job.refKey,cached.url)
     return
   }
-  const sess=photoSession,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
-  photoCache.set(id,{status:'loading',url:cached?.url||null,until:Date.now()+30000})
+  setPhotoCacheEntry(job.cacheKey,{status:'loading',url:cached?.url||null,until:Date.now()+30000})
   try{
-    const res=await fetch('/api/photo?chatId='+encodeURIComponent(id),{cache:'no-store',signal})
-    if(sess!==photoSession||waSessionEpoch!==epoch||activeWaKey!==key||!state||!isWaReady())return
+    const res=await fetch('/api/photo?'+job.query,{cache:'no-store',signal:waAbortController.signal})
+    if(job.sess!==photoSession||job.epoch!==waSessionEpoch||job.waKey!==activeWaKey||!state||!isWaReady())return
     if(res.status===401){lock();return}
-    if(res.status===404||res.status===204||!res.ok){
-      if(cached?.url)URL.revokeObjectURL(cached.url)
-      photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
+    if(res.status===404||res.status===204||res.status===403||!res.ok){
+      setPhotoCacheEntry(job.cacheKey,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
       return
     }
     const blob=await res.blob()
-    if(sess!==photoSession||waSessionEpoch!==epoch||activeWaKey!==key||!state||!isWaReady())return
+    if(job.sess!==photoSession||job.epoch!==waSessionEpoch||job.waKey!==activeWaKey||!state||!isWaReady())return
     if(!blob.size||!blob.type.startsWith('image/')){
-      if(cached?.url)URL.revokeObjectURL(cached.url)
-      photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
+      setPhotoCacheEntry(job.cacheKey,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
       return
     }
-    if(cached?.url)URL.revokeObjectURL(cached.url)
     const url=URL.createObjectURL(blob)
-    photoCache.set(id,{status:'ok',url,until:Date.now()+PHOTO_TTL})
-    applyPhotoToDom(id,url)
+    if(job.sess!==photoSession||job.epoch!==waSessionEpoch||job.waKey!==activeWaKey||!state||!isWaReady()){
+      URL.revokeObjectURL(url)
+      return
+    }
+    setPhotoCacheEntry(job.cacheKey,{status:'ok',url,until:Date.now()+PHOTO_TTL})
+    applyPhotoToDom(job.refKey,url)
   }catch(e){
     if(isAbortError(e))return
-    if(sess===photoSession&&waSessionEpoch===epoch)photoCache.set(id,{status:'none',url:null,until:Date.now()+60000})
+    if(job.sess===photoSession&&job.epoch===waSessionEpoch&&job.waKey===activeWaKey){
+      setPhotoCacheEntry(job.cacheKey,{status:'none',url:null,until:Date.now()+60000})
+    }
   }
+}
+function drainPhotoQueue(){
+  while(photoInFlight<PHOTO_CONCURRENCY&&photoQueue.length>0){
+    const job=photoQueue.shift()
+    if(!job)break
+    if(job.sess!==photoSession||job.epoch!==waSessionEpoch||job.waKey!==activeWaKey||!state||!isWaReady()){
+      photoQueuedSet.delete(job.cacheKey)
+      continue
+    }
+    photoInFlight++
+    void fetchPhotoJob(job).finally(()=>{
+      if(job.sess===photoSession)photoInFlight=Math.max(0,photoInFlight-1)
+      photoQueuedSet.delete(job.cacheKey)
+      drainPhotoQueue()
+    })
+  }
+}
+function loadPhoto(refKey,query){
+  if(!refKey||!query||!state||!isWaReady())return
+  const cacheKey=photoScopedCacheKey(refKey)
+  const cached=photoCache.get(cacheKey)
+  if(cached&&cached.until>Date.now()){
+    if(cached.status==='ok'&&cached.url)applyPhotoToDom(refKey,cached.url)
+    return
+  }
+  if(photoQueuedSet.has(cacheKey))return
+  photoQueuedSet.add(cacheKey)
+  photoQueue.push({refKey,query,cacheKey,sess:photoSession,epoch:waSessionEpoch,waKey:activeWaKey})
+  drainPhotoQueue()
 }
 function observeAvatars(root=document){
   if(!state||!isWaReady())return
-  const nodes=[...root.querySelectorAll('.avatar[data-photo-chat]')]
+  const nodes=[...root.querySelectorAll('.avatar[data-photo-key]')]
   if(!nodes.length)return
   if(!('IntersectionObserver' in window)){
-    for(const el of nodes)void loadPhoto(el.dataset.photoChat)
+    for(const el of nodes)loadPhoto(el.dataset.photoKey,el.dataset.photoQuery)
     return
   }
   if(!photoObserver){
@@ -602,24 +662,27 @@ function observeAvatars(root=document){
       for(const entry of entries){
         if(!entry.isIntersecting)continue
         photoObserver?.unobserve(entry.target)
-        void loadPhoto(entry.target.dataset.photoChat)
+        loadPhoto(entry.target.dataset.photoKey,entry.target.dataset.photoQuery)
       }
     },{rootMargin:'80px'})
   }
   for(const el of nodes){
-    const id=el.dataset.photoChat
-    const cached=photoCache.get(id)
-    if(cached && cached.until>Date.now()){
-      if(cached.status==='ok'&&cached.url)applyPhotoToDom(id,cached.url)
+    const refKey=el.dataset.photoKey,query=el.dataset.photoQuery
+    if(!refKey||!query)continue
+    const cached=photoCache.get(photoScopedCacheKey(refKey))
+    if(cached&&cached.until>Date.now()){
+      if(cached.status==='ok'&&cached.url)applyPhotoToDom(refKey,cached.url)
     }else photoObserver.observe(el)
   }
 }
 function avatarHtml(c,cls=''){
-  const initials=esc((c.name||c.phone||'?').slice(0,2).toUpperCase())
-  if(!c.id)return `<span class="avatar ${cls}" aria-hidden="true">${initials}</span>`
-  const cached=photoCache.get(c.id)
+  const initials=esc((c?.name||c?.phone||'?').slice(0,2).toUpperCase())
+  const target=photoTargetOf(c)
+  if(!target)return `<span class="avatar ${cls}" aria-hidden="true">${initials}</span>`
+  const cached=isWaReady()?photoCache.get(photoScopedCacheKey(target.key)):null
   const img=cached?.status==='ok'&&cached.url&&cached.until>Date.now()?`<img class="avatar-img" src="${esc(cached.url)}" alt="" loading="lazy">`:''
-  return `<span class="avatar ${cls}" data-photo-chat="${esc(c.id)}" aria-hidden="true">${initials}${img}</span>`
+  const chatAttr=target.chatId?` data-photo-chat="${esc(target.chatId)}"`:''
+  return `<span class="avatar ${cls}" data-photo-key="${esc(target.key)}" data-photo-query="${esc(target.query)}"${chatAttr} aria-hidden="true">${initials}${img}</span>`
 }
 function userInitials(name){
   const parts=String(name||'').trim().split(/\s+/).filter(Boolean)
@@ -1010,7 +1073,10 @@ async function loadAllWaContacts(){
     waStore.loading=false
     waStore.loadedAll=!waStore.more
     if(view==='desk')queue()
-    notice(waStore.contacts.length?`Todas as conversas carregadas (${waStore.contacts.length}).`:'Nenhuma conversa sincronizada disponível no WhatsApp.')
+    const total=waStore.contacts.length
+    notice(total
+      ? `${total} ${total===1?'conversa disponível carregada':'conversas disponíveis carregadas'} nesta sessão.`
+      : 'Nenhuma conversa disponível no histórico sincronizado. Se o histórico parecer parcial, pareie o aparelho novamente.')
   }catch(e){
     if(isAbortError(e)||waSessionEpoch!==epoch||activeWaKey!==key||waStore.allToken!==allTok)return
     waStore.loadingAll=false
@@ -1792,18 +1858,24 @@ function ensureWaAllBar(){
     ? `<span class="wa-all-meta"><span class="wa-spinner" aria-hidden="true"></span>${loadedCount}${totalHint>loadedCount?'/'+totalHint:''}</span>`
     : (waStore.loaded&&loadedCount>0?`<span class="wa-all-meta">${loadedCount}${waStore.more?'+':''}</span>`:'')
   const activeCls=filter==='whatsapp'?' is-active':''
+  const availLabel=loadedCount===1
+    ? '1 conversa disponível no histórico sincronizado'
+    : `${loadedCount} conversas disponíveis no histórico sincronizado`
+  const partialHint=admin()
+    ? 'Se o histórico parecer parcial, desconecte e pareie o aparelho novamente em Configurações.'
+    : 'Se o histórico parecer parcial, solicite à administração para parear o aparelho novamente.'
   const progHtml=waStore.loadingAll
     ? `<div class="wa-all-progress" role="status" aria-live="polite">
         <div class="wa-all-progress-head">
-          <span>Carregando conversas… <strong>${loadedCount}</strong>${totalHint>loadedCount?` de ${totalHint}`:''} · pág. ${waStore.pagesLoaded}</span>
+          <span>Carregando conversas disponíveis… <strong>${loadedCount}</strong>${totalHint>loadedCount?` de ${totalHint}`:''} · pág. ${waStore.pagesLoaded}</span>
           ${btn('stopLoadAllConversations','Parar','','ghost-sm')}
         </div>
         <div class="wa-progress-track${pct?'':' is-indeterminate'}"><span class="wa-progress-fill" style="width:${pct||35}%"></span></div>
       </div>`
-    : (waStore.loadedAll&&filter==='whatsapp'&&loadedCount>0
-      ? `<div class="wa-all-done" role="status">Todas as ${loadedCount} conversas sincronizadas carregadas</div>`
+    : (waStore.loadedAll&&filter==='whatsapp'
+      ? `<div class="wa-all-done" role="status"><strong>${loadedCount>0?availLabel:'0 conversas disponíveis no histórico sincronizado'}</strong><small class="wa-partial-hint">${partialHint}</small></div>`
       : '')
-  const html=`<button type="button" id="btn-all-conversations" class="wa-all-btn primary${activeCls}" data-do="loadAllConversations" ${pressed(filter==='whatsapp')} ${waStore.loadingAll?'disabled':''} title="Carregar todas as conversas sincronizadas do WhatsApp (Alt+A)">
+  const html=`<button type="button" id="btn-all-conversations" class="wa-all-btn primary${activeCls}" data-do="loadAllConversations" ${pressed(filter==='whatsapp')} ${waStore.loadingAll?'disabled':''} title="Carregar conversas disponíveis sincronizadas do WhatsApp (Alt+A)">
       <span class="wa-all-btn-label">${iconSvg('messages',16)}<span>Todas as conversas</span></span>${meta}
     </button>${progHtml}`
   if(box.dataset.key!==html){
@@ -2068,7 +2140,7 @@ function queue(){
       const badges=statusBadge+prio+waitHtml+svc
       return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
         <button type="button" class="row conv-main active-item-row${a.privateToOther?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
-          ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,phone:a.phone})}
+          ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,phone:a.phone,noPhoto:!(a.canOpen||admin())})}
           <span class="summary">${convTopLineHtml(a.name||a.phone,a.updatedAt,pinned,fav,unread)}
           <small>${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}</small>
           <span class="q-badges">${badges}</span></span>
@@ -2157,7 +2229,7 @@ function mediaHtml(a,kind='',text=''){
   else if(mime==='application/pdf')preview=`<details><summary>Visualizar PDF</summary><iframe loading="lazy" title="Documento PDF" src="${esc(src)}"></iframe></details>`
   return out+preview+`<a href="${esc(src)}" download="${esc(name)}">Baixar ${esc(name)}${formatSize(a.size)}</a>`
 }
-const receipts={sent:'Enviada',delivered:'Entregue',read:'Lida',pending:'Pendente',failed:'Falhou',played:'Reproduzida'}
+const receipts={sent:'Enviada ao canal (sem confirmação de entrega)',delivered:'Entregue',read:'Lida',pending:'Pendente',failed:'Falhou',played:'Reproduzida'}
 function messageMarkers(m){
   if(m.deletedAt)return ` · <span class="tag-pill" title="Apagada em ${esc(date(m.deletedAt))}">Apagada</span>`
   if(m.editedAt)return ` · <span class="tag-pill" title="Editada em ${esc(date(m.editedAt))}">Editada</span>`
@@ -2326,10 +2398,11 @@ function renderImportedBubbleHtml(m,contactLike,phone,recoveringId,q='',grouped=
     ? `<div class="media-actions">${btn('inlineRecoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
     : ''
   const unsignedTag=m.unsigned&&m.direction==='out'?'<span class="unsigned-pill" title="Enviada sem assinatura">Sem assinatura</span>':''
+  const rcpt=m.direction==='out'?receiptSvg(m.status):''
   return `<div class="${cls}" role="article" data-wa-msg-id="${esc(m.id||'')}" data-ext-id="${esc(m.external||'')}">
     <div class="msg-head"><strong>${esc(from)}</strong>${copyBtn?`<span class="msg-head-actions">${copyBtn}</span>`:''}</div>
     ${bodyHtml}${recoverHtml}
-    <small class="msg-foot" title="${m.at?esc(date(m.at)):''}"><span>${m.at?formatTimeOnly(m.at):'—'} · WhatsApp</span>${unsignedTag}${messageMarkers(m)}</small>
+    <small class="msg-foot" title="${m.at?esc(date(m.at)):''}"><span>${m.at?formatTimeOnly(m.at):'—'} · WhatsApp</span>${rcpt}${unsignedTag}${messageMarkers(m)}</small>
   </div>`
 }
 function renderPrivateView(item){
@@ -2339,7 +2412,7 @@ function renderPrivateView(item){
   const ownerLabel=item.ownerName||'outro atendente'
   const waitTxt=item.waitingSince?formatWaitDuration(Math.max(0,Date.now()-item.waitingSince)):'—'
   $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
-    ${avatarHtml({id:'',name:item.name,phone:item.phone})}
+    ${avatarHtml({id:'',name:item.name,phone:item.phone,noPhoto:true})}
     <div class="summary"><strong>${esc(item.name||item.phone)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(item.phone||'')}" title="Copiar telefone">${esc(item.phone||'')}</button> · ${esc(sectorLabel(item.sector))}</small></div>
     <span class="priv-pill">${iconSvg('lock',12)} Privado</span></div>`
   renderThreadBanners(null)
@@ -2389,6 +2462,7 @@ function renderWaContactThread(opts={}){
     <div class="summary"><strong>${esc(wv.name||wv.phone)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(wv.phone)}" title="Copiar telefone">${esc(wv.phone)}</button> · Conversa do WhatsApp</small></div>
     <div class="header-quick-tools">${pinBtn}${favBtn}${galleryBtn}${searchBtn}${waMoreMenu}</div></div>
     <div class="wrap header-actions">${openBtn}${pullBtn}${btn('waThreadReload',iconSvg('refresh',14),wv.phone,'ghost-sm icon-btn','aria-label="Recarregar mensagens" title="Recarregar mensagens"'+(wv.loading?' disabled':''))}</div>`
+  observeAvatars($('header'))
   renderThreadBanners(null,true)
   const prevHeight=log.scrollHeight,prevTop=log.scrollTop
   const changed=log.dataset.id!=='wa:'+wv.phone
@@ -2889,7 +2963,7 @@ function mergeHistory(chatMessages,remoteMessages,{excludeNotes=false}={}){
       userId:r.userId??null,
       authorName:r.authorName??null,
       authorJobTitle:r.authorJobTitle??null,
-      status:'',
+      status:typeof r.status==='string'?r.status:'',
       media:r.media||null,
       kind:r.kind||'',
       editedAt:r.editedAt??null,
@@ -2924,7 +2998,8 @@ function renderHistoryMessage(m,contactLike,phone,recoveringId,q=''){
   const recoverHtml=m.recoverable&&!m.deletedAt&&phone&&m.id
     ? `<div class="media-actions">${btn('recoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
     : ''
-  return `<article class="${cls}"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${bodyHtml}${recoverHtml}<small>${m.at?date(m.at):'—'}${originTag}${m.status&&receipts[m.status]?' · '+receipts[m.status]:''}${messageMarkers(m)}</small></article>`
+  const rcpt=m.direction==='out'?receiptSvg(m.status):''
+  return `<article class="${cls}"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${bodyHtml}${recoverHtml}<small class="msg-foot" title="${m.at?esc(date(m.at)):''}"><span>${m.at?date(m.at):'—'}${originTag}</span>${rcpt}${messageMarkers(m)}</small></article>`
 }
 function openHistoryDialog(c){
   if(!isWaReady()){notice('Conecte o WhatsApp para consultar o histórico.');return}
@@ -3004,7 +3079,7 @@ function renderHistoryBody(scrollMode='keep'){
   const merged=mergeHistory([],historyModal.remote,{excludeNotes:true})
   const moreHtml=historyModal.nextBefore
     ? `<div class="row">${btn('historyMore',historyModal.loading?'Carregando…':'Carregar anteriores',c.id,'',historyModal.loading?'disabled':'')}</div>`
-    : (historyModal.loaded&&!historyModal.error?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
+    : (historyModal.loaded&&!historyModal.error?'<small>Fim das mensagens disponíveis nesta sessão. Se o histórico parecer parcial, pareie o aparelho novamente.</small>':'')
   const itemsHtml=merged.map(m=>renderHistoryMessage(m,c,c.phone,historyModal.recoveringId)).join('')
     ||(historyModal.loading?'<small>Carregando mensagens…</small>':historyModal.error?'<small>Não foi possível obter mensagens do WhatsApp no momento.</small>':'<small>Nenhuma mensagem sincronizada disponível no WhatsApp para este contato.</small>')
   const nextHtml=`<div class="stack">
@@ -3285,7 +3360,7 @@ function renderArchiveDetail(scrollMode='keep'){
   const filtered=merged.filter(m=>matchesArchiveType(m,archiveModal.typeFilter))
   const moreHtml=archiveModal.nextBefore
     ? `<div class="row">${btn('archiveMoreMsgs',archiveModal.loadingMsgs?'Carregando…':'Carregar anteriores',sel.phone,'ghost-sm',archiveModal.loadingMsgs?'disabled':'')}</div>`
-    : (archiveModal.msgsLoaded&&!archiveModal.error&&!archiveModal.msgsError?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
+    : (archiveModal.msgsLoaded&&!archiveModal.error&&!archiveModal.msgsError?'<small>Fim das mensagens disponíveis nesta sessão. Se o histórico parecer parcial, pareie o aparelho novamente.</small>':'')
   let listHtml=''
   if(filtered.length){
     listHtml=filtered.map(m=>renderHistoryMessage(m,linkedChat||sel,sel.phone,archiveModal.recoveringId,archiveModal.msgQuery)).join('')

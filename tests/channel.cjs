@@ -15,6 +15,7 @@ async function setup(t, options = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notare-test-'))
   const messages = [], states = [], receipts = [], sockets = [], downloads = []
   const lib = {
+    Browsers:{windows:name=>['Windows',name,'test']},
     useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => fs.writeFile(path.join(dir,'test'), 'mock') }),
     default(config) {
       const sock = {
@@ -194,7 +195,7 @@ test('histórico, append e eco não geram atendimento nem download', async t => 
   sock.fetchMessageHistory = async (...a)=>{args=a}
   await assert.rejects(channel.requestHistory('5511999990001',rows[0]))
   await channel.requestHistory(phone)
-  assert.deepEqual(args,[50,{remoteJid:jid,id:'doc',fromMe:false},100000])
+  assert.deepEqual(args,[50,{remoteJid:'1@lid',id:'doc',fromMe:false},100000])
   await assert.rejects(channel.requestHistory(phone))
   ev.emit('messaging-history.set',{messages:Array.from({length:251},(_,i)=>msg(String(i)))})
   await tick(); await tick()
@@ -459,4 +460,81 @@ test('isola filas, caches, arquivos e eventos antigos ao trocar de conta', async
   sockets[2].user = sockets[1].user
   open(sockets[2])
   assert.notEqual(states.at(-1).sessionId,second.sessionId)
+})
+
+test('chat LID sem nome, mensagens aninhadas e duplicadas antes de abrir', async t => {
+  const rows=[]
+  const {ev,sockets,messages}=await setup(t,{onHistory:b=>rows.push(...b)})
+  assert.equal(sockets[0].config.browser[1],'Desktop')
+  const m=msg('out','1@lid')
+  m.key.fromMe=true
+  ev.emit('messaging-history.set',{messages:[m],chats:[
+    {id:'1@lid',conversationTimestamp:101,messages:[{message:m},{message:msg('in','1@lid')}]},
+    {id:'5511999990001@s.whatsapp.net',lastMessageRecvTimestamp:99},
+    {id:'1@g.us',messages:[{message:msg('group')}]}
+  ]})
+  await tick()
+  assert.deepEqual(rows,[])
+  ev.emit('connection.update',{connection:'open'})
+  await tick()
+  assert.deepEqual(rows.slice(0,2),[
+    {phone,name:'',contact:true,chat:true,at:101000},
+    {phone:'5511999990001',name:'',contact:true,chat:true,at:99000}
+  ])
+  assert.deepEqual(rows.slice(2).map(r=>r.external),['out','in'])
+  assert.deepEqual(messages,[])
+})
+
+test('após reinício usa mapeamento local bidirecional antes do primeiro evento da conversa',async t=>{
+  const {channel,sockets,ev}=await setup(t,{onHistory:()=>{}})
+  const sock=sockets[0], calls=[]
+  ev.emit('connection.update',{connection:'open'})
+  sock.signalRepository.lidMapping.getLIDForPN=async (id,opts)=>{
+    assert.equal(id,jid)
+    assert.equal(opts.useUSync,false)
+    return '1@lid'
+  }
+  sock.sendMessage=async to=>{calls.push(to);return {key:{id:'cold',remoteJid:to}}}
+  assert.equal(await channel.send(phone,'oi'),'cold')
+  sock.signalRepository.lidMapping.getPNForLID=async()=>undefined
+  await assert.rejects(channel.send(phone,'oi'))
+  assert.deepEqual(calls,['1@lid'])
+})
+
+test('destino LID validado em envio, foto e edicao, sem repetir em erro',async t=>{
+  const {channel,sockets,ev,receipts,messages}=await setup(t,{onHistory:()=>{}})
+  const sock=sockets[0], calls=[]
+  ev.emit('connection.update',{connection:'open'})
+  ev.emit('chats.upsert',[{id:'1@lid'}])
+  ev.emit('contacts.update',[{id:jid,name:'Ana'}])
+  await tick()
+  const receipt=(id,remoteJid,status)=>ev.emit('messages.update',[{key:{id,remoteJid,fromMe:true},update:{status}}])
+  sock.sendMessage=async(to,body)=>{
+    calls.push(to)
+    if(body.text==='erro') throw Error()
+    const id=String(calls.length)
+    receipt(id,'5511999990001@s.whatsapp.net',4)
+    receipt(id,to,3)
+    const echo=msg(id,to)
+    echo.key.fromMe=true
+    echo.messageTimestamp=Date.now()
+    if (!body.edit && !body.delete) sock.ev.emit('messages.upsert',{type:'notify',messages:[echo]})
+    await tick()
+    return {key:{id,remoteJid:to}}
+  }
+  sock.profilePictureUrl=async to=>{calls.push(to);throw Error()}
+  await channel.send(phone,'oi')
+  receipt('1',jid,4)
+  receipt('unknown',jid,4)
+  await tick()
+  assert.deepEqual(receipts,[{id:'1',status:'delivered',phone},{id:'1',status:'read',phone}])
+  await channel.sendMedia(phone,{data:Buffer.from('x'),mime:'image/jpeg'})
+  await channel.editMessage(phone,'1','edit')
+  await channel.deleteMessage(phone,'1')
+  await channel.profilePhoto(phone)
+  await assert.rejects(channel.send(phone,'erro'))
+  sock.signalRepository.lidMapping.getPNForLID=async()=> '5511999990001@s.whatsapp.net'
+  await assert.rejects(channel.send(phone,'oi'))
+  assert.deepEqual(messages,[])
+  assert.deepEqual(calls,Array(6).fill('1@lid'))
 })

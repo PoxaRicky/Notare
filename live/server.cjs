@@ -250,6 +250,36 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
     clearTimeout(historyTimer)
     historyTimer=setTimeout(()=>broadcast(),800)
   }
+  // Transport receipts may arrive before send resolves with its external ID.
+  // Only sends already in flight in this session can consume such a receipt.
+  const awaitingIds=new Set()
+  const receiptOrder=['sent','failed','delivered','read']
+  const advances=(before,after)=>receiptOrder.indexOf(after)>receiptOrder.indexOf(before)
+  function receive({id,status},ctx){
+    if(!current(ctx)||typeof id!=='string'||!id||id.length>512||!receiptOrder.includes(status))return
+    const row=get("SELECT id,status FROM messages WHERE accountPhone=active_account() AND direction='out' AND external=?",id)
+    if(row){
+      if(advances(row.status,status)){
+        run('UPDATE messages SET status=? WHERE id=?',status,row.id)
+        broadcast()
+      }
+      return
+    }
+    for(const receipts of awaitingIds){
+      if(!advances(receipts.get(id),status))continue
+      receipts.set(id,status)
+      if(receipts.size>10000)receipts.delete(receipts.keys().next().value)
+    }
+  }
+  function trackReceipts(){
+    const receipts=new Map()
+    awaitingIds.add(receipts)
+    return receipts
+  }
+  function finishSend(id,external,receipts){
+    const status=external?(receipts.get(external)||'sent'):'failed'
+    run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,status,id)
+  }
   const channel=createChannel({dir:path.join(home,'session'),onMessage,
     onHistory(batch,ctx){
       if(!current(ctx))return
@@ -266,16 +296,14 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       const {status,qr=null,error=null,accountPhone,sessionId}=update
       const online=status==='online'&&typeof accountPhone==='string'&&/^[1-9]\d{6,14}$/.test(accountPhone)&&
         typeof sessionId==='string'&&sessionId.trim()
+      if(!online||!current(update))awaitingIds.clear()
       wa={status:online?'online':status==='online'?'offline':status||'offline',qr,error,
         accountPhone:online?accountPhone:'',sessionId:online?sessionId:'',
         typing:online?Array.from(update.typing||[]):[],syncing:online?!!update.syncing:false,
         syncedChats:online?update.syncedChats:0,syncedMessages:online?update.syncedMessages:0,lastSyncAt:online?update.lastSyncAt:null}
       broadcast()
     },
-    onReceipt({id,status},ctx){
-      if(!current(ctx))return
-      if(run("UPDATE messages SET status=? WHERE accountPhone=active_account() AND direction='out' AND external=?",status,id).changes)broadcast()
-    }})
+    onReceipt:receive})
   const archiveApi=require('./archive-api.cjs').createArchiveApi({db,archive,channel,requireOnline,requireChat,isSyncing:()=>wa.syncing,userSectors,audit,broadcast})
   const modifying=new Set()
   const deletableMsg=(u,m,c)=>m.direction==='out'&&!!m.external&&
@@ -389,17 +417,19 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
         id,c.id,Date.now(),cleanCaption,uid,JSON.stringify(mediaMeta),author,jobTitle,+unsigned,authorSignature,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,'sendMedia',c.id)
     })
-    let external
+    let external,receipts
     try{
       if(isAudio&&!unsigned){
         try{await channel.send(c.phone,cleanCaption?sig+'\n'+cleanCaption:sig+'\nÁudio')}catch{}
       }
       requireOnline(ctx)
+      receipts=trackReceipts()
       external=await channel.sendMedia(c.phone,{data,mime:rawMime,name:cleanName,caption:isAudio?'':wireCaption,ptt:!!ptt,...(replyToMeta?.external?quoted(replyToMeta):{})})
     }catch{}
+    finally{awaitingIds.delete(receipts)}
     requireOnline(ctx)
     transaction(()=>{
-      run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
+      finishSend(id,external,receipts)
       if(!external)audit(uid,'failed',c.id)
     })
     check(external,502,'Falha no envio do anexo')
@@ -417,11 +447,13 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
       run("INSERT INTO messages(accountPhone,id,chatId,at,direction,text,userId,status,media,external,authorName,authorJobTitle,unsigned,authorSignature,replyTo) VALUES(active_account(),?,?,?,'out',?,?,'pending',NULL,NULL,?,?,?,?,?)",id,c.id,Date.now(),message.text,uid,author,jobTitle,+unsigned,authorSignature,replyToMeta?JSON.stringify(replyToMeta):null)
       touch(c.id); audit(uid,action,c.id)
     })
+    const receipts=trackReceipts()
     let external
     try { external=replyToMeta?.external?await channel.send(c.phone,message.wire,quoted(replyToMeta)):await channel.send(c.phone,message.wire) } catch {}
+    finally{awaitingIds.delete(receipts)}
     requireOnline(ctx)
     transaction(()=>{
-      run('UPDATE messages SET external=?,status=? WHERE id=?',external||null,external?'sent':'failed',id)
+      finishSend(id,external,receipts)
       if(!external){
         audit(uid,'failed',c.id)
         if(action==='survey'||action==='welcome'){
@@ -892,22 +924,32 @@ function createServer({home=process.env.NOTARE_HOME || path.join(require('node:o
           await archiveApi.get(u,p,searchParams,res,json)
           return
         }
-        if(p==='/api/history'||p==='/api/photo'){
+        if(p==='/api/history'){
           const c=chat(searchParams.get('chatId'))
           check(c,404);requireChat(u,c)
-          if(p==='/api/history'){
-            let page
-            try{page=archive.page(c.phone,searchParams.get('before'),100)}
-            catch(e){if(e instanceof RangeError)check(false);throw e}
-            page.messages=page.messages.filter(m=>m.direction!=='in'||!get('SELECT 1 FROM survey_inputs WHERE external=?',m.external))
-            return json(200,page)
+          let page
+          try{page=archive.page(c.phone,searchParams.get('before'),100)}
+          catch(e){if(e instanceof RangeError)check(false);throw e}
+          page.messages=page.messages.filter(m=>m.direction!=='in'||!get('SELECT 1 FROM survey_inputs WHERE external=?',m.external))
+          return json(200,page)
+        }
+        if(p==='/api/photo'){
+          const authorize=viewer=>{
+            if(searchParams.has('phone')){
+              check(!searchParams.has('chatId'))
+              return archiveApi.photoPhone(viewer,searchParams.get('phone'))
+            }
+            const c=chat(searchParams.get('chatId'))
+            requireChat(viewer,c)
+            return c.phone
           }
+          const phone=authorize(u)
           res.setHeader('Cache-Control','private, no-store')
           let image
-          try{image=await channel.profilePhoto?.(c.phone)}catch{}
+          try{image=await channel.profilePhoto?.(phone)}catch{}
           requireOnline(requestContext)
           const viewer=session(sid)
-          check(viewer,401);requireChat(viewer,chat(c.id))
+          check(viewer,401);check(authorize(viewer)===phone,403)
           if(!Buffer.isBuffer(image?.data)||!/^image\/(jpeg|png|webp|gif)$/.test(image.mime)){
             res.writeHead(204);return res.end()
           }
