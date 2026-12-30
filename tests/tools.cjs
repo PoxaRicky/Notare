@@ -195,7 +195,7 @@ for(const width of [360,1366]) test('Dashboard e Ranking no navegador '+width+'p
       catch(e){document.title=e.message}
     }
     </script></html>`)
-    const result=spawnSync(browser,['--headless','--window-size='+width+',660','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(tmp,'profile'),'--dump-dom',require('node:url').pathToFileURL(file).href],{encoding:'utf8',timeout:25000,windowsHide:true})
+    const result=spawnSync(browser,[...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[]),'--headless','--window-size='+width+',660','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(tmp,'profile'),'--dump-dom',require('node:url').pathToFileURL(file).href],{encoding:'utf8',timeout:25000,windowsHide:true})
     assert.equal(result.stdout?.match(/<title>(.*?)<\/title>/)?.[1],'OK',result.error?.message||result.stdout?.slice(0,350)||result.stderr)
   }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5})}
 })
