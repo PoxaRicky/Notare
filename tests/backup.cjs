@@ -1,4 +1,5 @@
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -46,9 +47,10 @@ function makeMockChannel(archiveBytes = Buffer.from('%PDF-1.4\n%%ARQUIVO\n%%EOF'
   return {
     get handlers() { return handlers },
     createChannel(opts) {
-      handlers = opts
+      handlers = simulatedChannel(opts)
+      handlers.online()
       return {
-        async connect() { opts.onStatus({ status: 'online' }) },
+        async connect() { handlers.online() },
         async disconnect() { opts.onStatus({ status: 'offline' }) },
         async close() {},
         async send() { return 'ext-' + Date.now() },
@@ -189,6 +191,10 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
       body: { action: 'record', chatId, record: { type: 'pedido', title: 'Escritura', detail: 'Conferir certidoes', dueAt: null, status: 'open' } }
     })).res.status, 200)
 
+    const before = await api(base, 'GET', '/api/state', { cookie })
+    const messages = before.body.chats[0].messages
+    assert.deepEqual(messages.filter(m => m.direction !== 'out').map(m => m.text),
+      ['Solicito escritura publica', 'Nota interna de teste'])
     // Executa backup COM O SERVIDOR AINDA ATIVO (WAL aberto)
     const backup = await createBackup({ home, backupDir, keep: 5 })
     assert.equal(backup.ok, true)
@@ -196,7 +202,7 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
     assert.equal(fs.existsSync(backup.sidecar), true)
     assert.equal(backup.counts.users, 2)
     assert.equal(backup.counts.chats, 1)
-    assert.equal(backup.counts.messages, 2)
+    assert.equal(backup.counts.messages, messages.length)
     assert.equal(backup.counts.media, 1)
     assert.equal(backup.counts.records, 1)
     assert.equal(backup.counts.shortcuts, 1)
@@ -234,7 +240,7 @@ test('backup consistente com servidor ativo em WAL e restauracao funcional em ba
     assert.equal(state2.body.chats[0].protocol, originalProtocol)
     assert.equal(state2.body.chats[0].protocols[0].protocol, originalProtocol)
     assert.deepEqual(state2.body.chats[0].tags, ['urgente'])
-    assert.equal(state2.body.chats[0].messages.length, 2)
+    assert.deepEqual(state2.body.chats[0].messages, messages)
     assert.equal(state2.body.chats[0].records.length, 1)
     assert.equal(state2.body.chats[0].records[0].title, 'Escritura')
 

@@ -1,7 +1,7 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
 
-function createArchive(db,onChange=()=>{}) {
+function standalone(db,has,foldSql) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS wa_archive(
       id TEXT PRIMARY KEY, phone TEXT NOT NULL, external TEXT NOT NULL,
@@ -25,7 +25,6 @@ function createArchive(db,onChange=()=>{}) {
     CREATE TABLE IF NOT EXISTS wa_names(phone TEXT PRIMARY KEY,name TEXT,priority INTEGER);
     CREATE TABLE IF NOT EXISTS wa_files(id TEXT PRIMARY KEY,ref BLOB,data BLOB,mime TEXT,name TEXT);
   `)
-  const has = (table,col) => db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===col)
   const survey = has('survey_inputs','external')
     ? "AND NOT EXISTS(SELECT 1 FROM survey_inputs s WHERE s.external=src.external)" : ''
   const combined = live && has('messages','text') && has('messages','id')
@@ -49,27 +48,158 @@ function createArchive(db,onChange=()=>{}) {
     FROM ${source} a JOIN wa_files f ON f.id=a.id WHERE a.phone=? AND a.id=? AND a.current=0`)
   const file = db.prepare(`SELECT a.phone,f.data,f.mime,f.name FROM ${source} a
     JOIN wa_files f ON f.id=a.id WHERE a.id=? AND a.current=0 AND f.data IS NOT NULL`)
+  const rows = db.prepare(`SELECT a.id,external,at,direction,text,kind,attachment,
+      f.mime,f.name,length(f.data) AS size,f.ref IS NOT NULL AS retry
+    FROM ${source} a LEFT JOIN wa_files f ON a.id=f.id AND a.current=0
+    WHERE phone=? AND (at,a.id)<(?,?) AND (current=0 OR ?<>'')
+      AND (?='' OR instr(${foldSql}(text),?)) ORDER BY at DESC,a.id DESC LIMIT ?`)
+  const position = db.prepare(`SELECT at FROM ${source} WHERE phone=? AND id=?`)
+  const chats = live && has('chats','sector') && has('chats','name')
+    ? 'chats' : '(SELECT NULL phone,NULL name,NULL sector,NULL id)'
+  const privacy = has('chats','transferPending') ? `AND (? IS NULL OR c.status<>'open' OR
+      ((c.ownerId IS NULL OR c.ownerId=?) AND (NOT c.transferPending OR c.pendingOwnerId IS NULL OR c.pendingOwnerId=?)))` : ''
+  const index = db.prepare(`WITH ranked AS (
+      SELECT a.phone,a.at,a.text,a.id,c.id chatId,coalesce(nullif(c.name,c.phone),n.name,a.phone) name,
+        row_number() OVER(PARTITION BY a.phone ORDER BY a.at DESC,a.id DESC) rn,
+        max(CASE WHEN ?<>'' THEN instr(${foldSql}(a.text),?) ELSE 0 END) OVER(PARTITION BY a.phone) hits
+      FROM ${source} a LEFT JOIN ${chats} c ON c.phone=a.phone LEFT JOIN wa_names n ON n.phone=a.phone
+      WHERE (? IS NULL OR c.sector IN (SELECT value FROM json_each(?))) ${privacy})
+    SELECT phone,name,chatId,at lastAt,substr(text,1,160) preview,id FROM ranked
+    WHERE rn=1 AND (?='' OR hits OR instr(${foldSql}(name),?) OR instr(phone,?))
+    ORDER BY lastAt DESC,phone LIMIT ? OFFSET ?`)
+  const available = db.prepare('SELECT name FROM wa_files WHERE id=? AND data IS NOT NULL')
+  function oldest(phone) {
+    const a = first.get(phone), b = live?.get(phone)
+    return (a && (!b || a.at <= b.at) ? a : b) || null
+  }
+  const name = db.prepare('SELECT name FROM wa_names WHERE phone=?')
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,available,oldest,name,privacy}
+}
+
+// Unattributed tables stay untouched. Never infer ownership from a contact or external ID.
+function partitioned(db,has,foldSql) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wa_history(
+      account TEXT NOT NULL, id TEXT NOT NULL, phone TEXT NOT NULL, external TEXT NOT NULL,
+      at INTEGER NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL,
+      PRIMARY KEY(account,id), UNIQUE(account,phone,direction,external));
+    CREATE INDEX IF NOT EXISTS wa_history_page ON wa_history(account,phone,at,id);
+    CREATE TABLE IF NOT EXISTS wa_contacts(
+      account TEXT NOT NULL, phone TEXT NOT NULL, name TEXT, priority INTEGER,
+      PRIMARY KEY(account,phone));
+    CREATE TABLE IF NOT EXISTS wa_attachments(
+      account TEXT NOT NULL, id TEXT NOT NULL, ref BLOB, data BLOB, mime TEXT, name TEXT,
+      PRIMARY KEY(account,id));
+    CREATE TABLE IF NOT EXISTS wa_latest(
+      account TEXT NOT NULL, phone TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL,
+      PRIMARY KEY(account,phone));
+    CREATE INDEX IF NOT EXISTS wa_latest_page ON wa_latest(account,at DESC,phone);
+    CREATE TRIGGER IF NOT EXISTS wa_history_latest AFTER INSERT ON wa_history BEGIN
+      INSERT INTO wa_latest VALUES(new.account,new.phone,new.at,new.id)
+      ON CONFLICT(account,phone) DO UPDATE SET at=new.at,id=new.id
+      WHERE (new.at,new.id)>(wa_latest.at,wa_latest.id);
+    END;
+  `)
+  const insert = db.prepare(`INSERT INTO wa_history VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(account,phone,direction,external) DO NOTHING`)
+  const findRow = db.prepare('SELECT id FROM wa_history WHERE account=? AND phone=? AND direction=? AND external=?')
+  const name = db.prepare('SELECT name FROM wa_contacts WHERE account=? AND phone=?')
+  const saveName = db.prepare(`INSERT INTO wa_contacts VALUES(?,?,?,?)
+    ON CONFLICT(account,phone) DO UPDATE SET name=excluded.name,priority=excluded.priority
+    WHERE excluded.priority>=wa_contacts.priority
+      AND (excluded.priority>wa_contacts.priority OR excluded.name IS NOT wa_contacts.name)`)
+  const saveRef = db.prepare(`INSERT INTO wa_attachments(account,id,ref) VALUES(?,?,?)
+    ON CONFLICT(account,id) DO UPDATE SET ref=excluded.ref WHERE data IS NULL`)
+  const saveData = db.prepare('UPDATE wa_attachments SET data=?,mime=?,name=?,ref=NULL WHERE account=? AND id=? AND data IS NULL')
+  const join = 'JOIN wa_attachments f ON f.account=a.account AND f.id=a.id'
+  const lookup = db.prepare(`SELECT a.phone,a.external,a.direction,a.kind,f.ref,f.data IS NOT NULL AS saved
+    FROM wa_history a ${join} WHERE a.account=? AND a.phone=? AND a.id=?`)
+  const file = db.prepare(`SELECT a.phone,f.data,f.mime,f.name FROM wa_history a ${join}
+    WHERE a.account=? AND a.id=? AND f.data IS NOT NULL`)
+  const available = db.prepare('SELECT name FROM wa_attachments WHERE account=? AND id=? AND data IS NOT NULL')
+  const position = db.prepare('SELECT at FROM wa_history WHERE account=? AND phone=? AND id=?')
+  const oldest = db.prepare('SELECT phone,external,at,direction FROM wa_history WHERE account=? AND phone=? ORDER BY at,id LIMIT 1')
+  const rows = db.prepare(`SELECT a.id,external,at,direction,text,kind,NULL attachment,
+      f.mime,f.name,length(f.data) AS size,f.ref IS NOT NULL AS retry
+    FROM wa_history a LEFT ${join}
+    WHERE a.account=? AND phone=? AND (at,a.id)<(?,?)
+      AND (?='' OR instr(${foldSql}(text),?)) ORDER BY at DESC,a.id DESC LIMIT ?`)
+  // Local assignments authorize restricted viewers only. They supply no display or search data.
+  const restrictOwner = has('chats','sector') && has('chats','transferPending')
+  const acl = has('chats','sector') ? `EXISTS(SELECT 1 FROM chats c WHERE c.phone=l.phone
+    AND c.sector IN (SELECT value FROM json_each($sectors))
+    ${restrictOwner ? `AND ($viewer IS NULL OR c.status<>'open' OR
+      ((c.ownerId IS NULL OR c.ownerId=$viewer) AND (NOT c.transferPending OR c.pendingOwnerId IS NULL OR c.pendingOwnerId=$viewer)))` : ''})`
+    : '0'
+  // Skip older page offsets using only the latest index before fetching previews.
+  const recent = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
+      substr(a.text,1,160) preview,l.id
+    FROM (SELECT account,phone,at,id FROM wa_latest WHERE account=?
+      ORDER BY at DESC,phone LIMIT ? OFFSET ?) l
+    JOIN wa_history a ON a.account=l.account AND a.id=l.id
+    LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
+    ORDER BY l.at DESC,l.phone`)
+  const index = db.prepare(`SELECT l.phone,coalesce(n.name,l.phone) name,NULL chatId,l.at lastAt,
+      substr(a.text,1,160) preview,l.id
+    FROM wa_latest l JOIN wa_history a ON a.account=l.account AND a.id=l.id
+    LEFT JOIN wa_contacts n ON n.account=l.account AND n.phone=l.phone
+    WHERE l.account=$account AND ($sectors IS NULL OR ${acl})
+      AND ($term='' OR instr(${foldSql}(n.name),$term) OR instr(l.phone,$phoneTerm)
+        OR EXISTS(SELECT 1 FROM wa_history h WHERE h.account=l.account AND h.phone=l.phone
+          AND instr(${foldSql}(h.text),$term)))
+    ORDER BY l.at DESC,l.phone LIMIT $limit OFFSET $offset`)
+  return {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,available,oldest,name,privacy:restrictOwner}
+}
+
+function createArchive(db,onChange=()=>{},getAccountPhone) {
+  const has = (table,col) => db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===col)
+  const fold = value => String(value || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const foldSql = db.function ? 'wa_fold' : 'lower'
+  if (db.function) db.function('wa_fold',{deterministic:true},fold)
+  const searchTerm = q => db.function ? fold(q.trim()) : q.trim().replace(/[A-Z]/g,c=>c.toLowerCase())
+  const scoped = getAccountPhone !== undefined
+  function account() {
+    if (!scoped) return null
+    const value = getAccountPhone()
+    return typeof value==='string' && /^[1-9]\d{6,14}$/.test(value) ? value : ''
+  }
+  const scope = owner => scoped ? [owner] : []
+  const {insert,findRow,saveName,saveRef,saveData,lookup,file,rows,position,index,recent,available,oldest:first,name,privacy}
+    = (scoped ? partitioned : standalone)(db,has,foldSql)
+  function oldest(phone) {
+    if (!scoped) return first(phone)
+    const owner = account()
+    return owner ? first.get(owner,phone) || null : null
+  }
+  function contactName(phone) {
+    const owner = account()
+    if (owner==='') return null
+    return name.get(...scope(owner),phone)?.name || null
+  }
   function media(id) {
-    const result = file.get(id)
+    const owner = account()
+    if (owner==='') return null
+    const result = file.get(...scope(owner),id)
     return result ? {...result,data:Buffer.from(result.data)} : null
   }
 
   // Keep the queue lightweight. Only active jobs load private references.
   const pending = new Map(), queue = []
   let active = 0
-  async function download(phone,id,loader) {
-    const row = lookup.get(phone,id)
+  async function download(owner,phone,id,loader) {
+    if (owner!==account()) return false
+    const row = lookup.get(...scope(owner),phone,id)
     if (!row || row.saved) return !!row?.saved
     const {ref,...meta} = row
     const result = await loader({...meta,reference:Buffer.from(ref)})
-    if (!result || !Buffer.isBuffer(result.data) || !result.data.length || result.data.length>10485760) return false
-    return !!saveData.run(result.data,result.mime,result.name,id).changes
+    if (owner!==account() || !result || !Buffer.isBuffer(result.data) || !result.data.length || result.data.length>10485760) return false
+    return !!saveData.run(result.data,result.mime,result.name,...scope(owner),id).changes
   }
   function pump() {
     while (active<3 && queue.length) {
-      const {phone,id,loader,resolve,key} = queue.shift()
+      const {owner,phone,id,loader,resolve,key} = queue.shift()
       active++
-      download(phone,id,loader).catch(()=>false).then(saved=>{
+      download(owner,phone,id,loader).catch(()=>false).then(saved=>{
         active--
         pending.delete(key)
         resolve(saved)
@@ -77,8 +207,8 @@ function createArchive(db,onChange=()=>{}) {
       })
     }
   }
-  function schedule(phone,id,loader,manual=false,at=0) {
-    const key = phone+':'+id
+  function schedule(owner,phone,id,loader,manual=false,at=0) {
+    const key = JSON.stringify([owner,phone,id])
     if (pending.has(key)) return pending.get(key)
     const ts = Number(at)||0
     if (!manual && queue.length >= 1000) {
@@ -94,7 +224,7 @@ function createArchive(db,onChange=()=>{}) {
       return Promise.resolve(false)
     }
     const promise = new Promise(resolve=>{
-      const job = {phone,id,loader,resolve,key,manual,at:ts}
+      const job = {owner,phone,id,loader,resolve,key,manual,at:ts}
       if (manual) queue.unshift(job)
       else {
         const idx = queue.findIndex(item => !item.manual && item.at < job.at)
@@ -107,13 +237,18 @@ function createArchive(db,onChange=()=>{}) {
     return promise
   }
   async function recover(phone,id,channel) {
-    const previous = pending.get(phone+':'+id)
-    if (previous && await previous) return true
-    return schedule(phone,id,row=>channel.downloadArchive(row,true),true)
+    const owner = account()
+    if (owner==='') return false
+    const previous = pending.get(JSON.stringify([owner,phone,id]))
+    if (previous && await previous) return owner===account()
+    return schedule(owner,phone,id,row=>channel.downloadArchive(row,true),true)
   }
 
   function ingest(batch) {
     if (!Array.isArray(batch) || batch.length > 250) throw new RangeError('Lote de histórico inválido')
+    const owner = account()
+    if (owner==='') return 0
+    const prefix = scope(owner)
     let count = 0, named = false
     const jobs = []
     db.exec('SAVEPOINT wa_import')
@@ -121,46 +256,39 @@ function createArchive(db,onChange=()=>{}) {
       for (const row of batch) {
         const { phone, external = row?.id, at, direction, text, kind = 'text' } = row || {}
         if (typeof row?.name==='string' && row.name.trim() && typeof phone==='string' && /^[1-9]\d{6,14}$/.test(phone))
-          named = !!saveName.run(phone,row.name.trim().slice(0,160),row.contact?2:1).changes || named
+          named = !!saveName.run(...prefix,phone,row.name.trim().slice(0,160),row.contact?2:1).changes || named
         if (typeof phone !== 'string' || !/^[1-9]\d{6,14}$/.test(phone) ||
             typeof external !== 'string' || !external.trim() || external.length > 512 ||
             !Number.isSafeInteger(at) || at <= 0 || !['in','out'].includes(direction) ||
             typeof text !== 'string' || !text.trim() ||
             !['text','document','image','audio','video','sticker'].includes(kind)) continue
-        count += insert.run(randomUUID(),phone,external,at,direction,text.slice(0,65536),kind).changes
+        count += insert.run(...prefix,randomUUID(),phone,external,at,direction,text.slice(0,65536),kind).changes
         if (Buffer.isBuffer(row.reference) && kind!=='text') {
-          const {id} = findRow.get(phone,direction,external)
-          if (saveRef.run(id,row.reference).changes && row.download)
+          const {id} = findRow.get(...prefix,phone,direction,external)
+          if (saveRef.run(...prefix,id,row.reference).changes && row.download)
             jobs.push([phone,id,row.download,false,at])
         }
       }
       db.exec('RELEASE wa_import')
-      jobs.sort((a,b)=>b[4]-a[4])
-      for (const job of jobs) schedule(...job).then(saved=>{if(saved)onChange()})
-      if(count||named)onChange()
-      return count
     } catch (err) {
       db.exec('ROLLBACK TO wa_import; RELEASE wa_import')
       throw err
     }
+    jobs.sort((a,b)=>b[4]-a[4])
+    for (const job of jobs) schedule(owner,...job).then(saved=>{if(saved && owner===account())onChange()})
+    if(count||named)onChange()
+    return count
   }
-  const fold = value => String(value || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-  const foldSql = db.function ? 'wa_fold' : 'lower'
-  if (db.function) db.function('wa_fold',{deterministic:true},fold)
-  const searchTerm = q => db.function ? fold(q.trim()) : q.trim().replace(/[A-Z]/g,c=>c.toLowerCase())
-  const rows = db.prepare(`SELECT a.id,external,at,direction,text,kind,attachment,
-      f.mime,f.name,length(f.data) AS size,f.ref IS NOT NULL AS retry
-    FROM ${source} a LEFT JOIN wa_files f ON a.id=f.id AND a.current=0
-    WHERE phone=? AND (at,a.id)<(?,?) AND (current=0 OR ?<>'')
-      AND (?='' OR instr(${foldSql}(text),?)) ORDER BY at DESC,a.id DESC LIMIT ?`)
-  const position = db.prepare(`SELECT at FROM ${source} WHERE phone=? AND id=?`)
   function page(phone, before, limit=50, q='') {
+    const owner = account()
+    if (owner==='') return {messages:[],nextBefore:null}
+    const prefix = scope(owner)
     const size = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 50))
-    const at = before ? (typeof before==='string' && before.length<=128 && position.get(phone,before)?.at)
+    const at = before ? (typeof before==='string' && before.length<=128 && position.get(...prefix,phone,before)?.at)
       : Number.MAX_SAFE_INTEGER
     if (!at) throw new RangeError('Cursor inválido')
     const term = searchTerm(q)
-    const messages = rows.all(phone,at,before || '~',term,term,term,size+1).map(row=>{
+    const messages = rows.all(...prefix,phone,at,before || '~',...(scoped?[]:[term]),term,term,size+1).map(row=>{
       const {mime,name,size,retry,attachment,...m} = row
       let media = null
       if (size) {
@@ -176,36 +304,23 @@ function createArchive(db,onChange=()=>{}) {
     if (more) messages.pop()
     return { messages, nextBefore: more ? messages.at(-1).id : null }
   }
-  const chats = live && has('chats','sector') && has('chats','name')
-    ? 'chats' : '(SELECT NULL phone,NULL name,NULL sector,NULL id)'
-  const privacy = has('chats','transferPending') ? `AND (? IS NULL OR c.status<>'open' OR
-      ((c.ownerId IS NULL OR c.ownerId=?) AND (NOT c.transferPending OR c.pendingOwnerId IS NULL OR c.pendingOwnerId=?)))` : ''
-  const index = db.prepare(`WITH ranked AS (
-      SELECT a.phone,a.at,a.text,a.id,c.id chatId,coalesce(nullif(c.name,c.phone),n.name,a.phone) name,
-        row_number() OVER(PARTITION BY a.phone ORDER BY a.at DESC,a.id DESC) rn,
-        max(CASE WHEN ?<>'' THEN instr(${foldSql}(a.text),?) ELSE 0 END) OVER(PARTITION BY a.phone) hits
-      FROM ${source} a LEFT JOIN ${chats} c ON c.phone=a.phone LEFT JOIN wa_names n ON n.phone=a.phone
-      WHERE (? IS NULL OR c.sector IN (SELECT value FROM json_each(?))) ${privacy})
-    SELECT phone,name,chatId,at lastAt,substr(text,1,160) preview,id FROM ranked
-    WHERE rn=1 AND (?='' OR hits OR instr(${foldSql}(name),?) OR instr(phone,?))
-    ORDER BY lastAt DESC,phone LIMIT ? OFFSET ?`)
-  const available = db.prepare('SELECT name FROM wa_files WHERE id=? AND data IS NOT NULL')
   function list(q='',offset=0,limit=50,sector=null,viewer=null) {
     const term = searchTerm(q), digits = q.replace(/\D/g,''), size=Math.min(50,Math.max(1,Number(limit)||50))
     const phoneTerm = digits.length >= 4 && /^[+()\d.\s-]+$/.test(q.trim()) ? digits : term
-    const rows = index.all(term,term,sector===null?null:1,JSON.stringify(Array.isArray(sector)?sector:[sector]),...(privacy?[viewer,viewer,viewer]:[]),term,term,phoneTerm,size+1,offset)
+    const owner = account()
+    if (owner==='') return {contacts:[],more:false}
+    const sectors = sector===null ? null : JSON.stringify(Array.isArray(sector)?sector:[sector])
+    const rows = scoped && !term && sectors===null ? recent.all(owner,size+1,offset)
+      : scoped ? index.all({$account:owner,$sectors:sectors,...(privacy?{$viewer:viewer}:{}),$term:term,$phoneTerm:phoneTerm,$limit:size+1,$offset:offset})
+      : index.all(term,term,sector===null?null:1,sectors,...(privacy?[viewer,viewer,viewer]:[]),term,term,phoneTerm,size+1,offset)
     const contacts = rows.slice(0,size).map(({id,...c})=>{
-      if (available.get(id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
+      if (available.get(...scope(owner),id)) c.preview=c.preview.replace(/^\[.*? indisponível\]\s*/, '') || 'Anexo'
       return c
     })
     return {contacts,more:rows.length>size}
   }
 
-  function oldest(phone) {
-    const a = first.get(phone), b = live?.get(phone)
-    return (a && (!b || a.at <= b.at) ? a : b) || null
-  }
-  return { ingest, page, oldest, list, media, recover }
+  return { ingest, page, oldest, list, media, recover, contactName }
 }
 
 module.exports = { createArchive }

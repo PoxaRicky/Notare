@@ -1,5 +1,6 @@
 ﻿// node tests/painel.cjs — Chrome/Edge local, SQLite temporário e WhatsApp simulado.
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
@@ -18,7 +19,7 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   let channel,cdp,child,exited
   const sent=[]
   const server=createServer({home:path.join(tmp,'db'),origin:'',adminPassword:'mock-12345',createChannel(options){
-    channel=options
+    channel=simulatedChannel(options)
     return {
       async connect(){channel.onStatus({status:'connecting',qr:await require('qrcode').toDataURL('mock')})},
       async disconnect(){channel.onStatus({status:'offline'})},
@@ -76,7 +77,7 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   await menu('config')
   await press('connect')
   await wait("visible('#qr') && el('#qr').naturalWidth>0")
-  channel.onStatus({status:'online'})
+  channel.online()
   await wait("el('#connection').className==='online'")
   await run(`fill('[name=awayText]','Ausente');click('#settings button')`)
   await wait("el('#notice').textContent==='Alterações salvas'")
@@ -89,7 +90,7 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   assert.equal(await run("el('#history a').download"),'mock.txt')
   assert.equal(await run("el('#history script')===null"),true)
   await run("fill('#compose textarea','Olá')")
-  channel.onStatus({typing:[phone]})
+  channel.online({typing:[phone]})
   await wait("visible('header .typing')")
   assert.equal(await run("el('#compose textarea').value"),'Olá')
   await run("click('#compose .primary')")
@@ -132,10 +133,14 @@ for(const mobile of [false,true])test('Painel '+(mobile?'móvel':'desktop'),{tim
   await wait("el('#connection').className==='online'")
   assert.match(sent.at(-1).text,/Protocolo de atendimento NT-\d+/)
   assert.equal(sent.at(-1).phone,other)
+  await menu('audit')
+  await wait("el('#page').textContent.includes('Assumiu')")
+  await menu('config')
   await press('disconnect')
   await wait("el('#connection').className==='offline'")
   await menu('audit')
-  await wait("el('#page').textContent.includes('Assumiu')")
+  assert.equal(await run("el('#page').textContent.includes('Assumiu')"),false)
+  assert.equal(await run("el('#history').textContent.includes('Interna')"),false)
   if(mobile)await press('menu')
   await press('logout')
   await wait("visible('#credentials')")

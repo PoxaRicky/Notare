@@ -19,6 +19,7 @@ const png1x1=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQV
 function createMockServer(){
   const streams=new Set()
   const stats={actions:[],whatsappHits:[],historyHits:[],archiveMediaHits:[]}
+  const account=require('./simulated-channel.cjs').session()
   let logged=null
   let failEdit=false,failDelete=false,failRecover=false
   let recoveredSet=new Set()
@@ -82,7 +83,7 @@ function createMockServer(){
       chats:chats.filter(c=>isAdmin||c.sector===logged.role),
       shortcuts:[],
       settings,
-      wa:{status:'online',qr:null,error:null,typing:[]},
+      wa:{...account,status:'online',qr:null,error:null,typing:[]},
       audit:[],
       ranking:isAdmin?[]:undefined
     }
@@ -468,7 +469,7 @@ for(const mobile of [false,true])test('Assinatura, transferência pendente, edit
   // Integração com Histórico existente (mídia via media.url e botão 👁 Acervo sem erro de showModal)
   await ui.run("click('header [data-do=history]')")
   await ui.wait("visible('#history-scroll') && !!el('#history-scroll img[alt=\"rg.png\"]')")
-  assert.ok(await ui.run("el('#history-scroll').textContent.includes('NOTA SECRETA INTERNA EQUIPE')"))
+  assert.equal(await ui.run("el('#history-scroll').textContent.includes('NOTA SECRETA INTERNA EQUIPE')"),false)
   await ui.run("click('dialog [data-do=archive]')")
   await ui.wait("visible('#archive-grid')")
   await ui.run("click('dialog [data-do=cancel]')")

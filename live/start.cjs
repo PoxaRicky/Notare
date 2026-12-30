@@ -7,6 +7,13 @@ async function start(){
   const pilot=process.argv.includes('--piloto')
   const team=process.argv.includes('--equipe')?require('../deploy/windows.cjs').configuration():null
   const options=team?.options||{}
+  let lan,stopLan
+  if(pilot&&process.argv.includes('--rede-local')){
+    try{
+      lan=require('../deploy/windows.cjs').configuration()
+      options.pilotOrigin='https://'+lan.ip+':8789'
+    }catch{console.error('Rede local indisponível. Confira rede.json e o certificado da equipe.')}
+  }
   const port=team?.port||(pilot?8788:8787)
   if(pilot){
     process.env.NOTARE_HOME=require('node:path').join(process.env.LOCALAPPDATA||require('node:os').homedir(),'Notare','piloto-multi')
@@ -42,6 +49,7 @@ async function start(){
   server.listen(port,team?.ip||'127.0.0.1',()=>{
     console.log('Notare · '+(options.origin||process.env.NOTARE_ORIGIN||'http://127.0.0.1:'+port))
     if(team) timer=team.schedule()
+    if(lan)stopLan=require('../deploy/pilot-lan.cjs').startLan(server,lan)
     if(pilot&&process.argv.includes('--retomar')){
       server.resumePilot().catch(()=>console.error('Não foi possível retomar o vínculo. Confira Configurações.'))
       let attempts=0
@@ -60,6 +68,7 @@ async function start(){
     if(closing)return
     closing=true
     clearInterval(timer)
+    stopLan?.()
     if(process.stdin.isTTY){
       process.stdin.setRawMode(false)
       process.stdin.pause()

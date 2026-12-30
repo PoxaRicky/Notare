@@ -1,13 +1,15 @@
-﻿const $ = q => document.querySelector(q)
+﻿/* Notare · Painel de Atendimento (WhatsApp Web UX + direção visual inspirada no Estilo Mongarde, MIT). Autor: Henrique (@PoxaRicky) · MIT */
+const $ = q => document.querySelector(q)
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const date = at => new Date(at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Bahia'})
 const DEFAULT_SECTORS=[{id:'triagem',label:'Triagem'},{id:'notas',label:'Notas'},{id:'protesto',label:'Protesto'}]
 const AVAIL_META={
-  available:{label:'Disponível',cls:'avail-ok',dot:'🟢'},
-  pause:{label:'Em pausa',cls:'avail-pause',dot:'🟡'},
-  lunch:{label:'Almoço',cls:'avail-lunch',dot:'🟠'},
-  offline:{label:'Offline',cls:'avail-off',dot:'⚫'}
+  available:{label:'Disponível',cls:'avail-ok',dot:'●'},
+  pause:{label:'Em pausa',cls:'avail-pause',dot:'●'},
+  lunch:{label:'Almoço',cls:'avail-lunch',dot:'●'},
+  offline:{label:'Offline',cls:'avail-off',dot:'○'}
 }
+const WA_GATED_ACTIONS=new Set(['send','note','claim','transfer','release','declineTransfer','close','reopen','edit','priority','service','start','openWhatsapp','history','recoverMedia','archiveSend','editMessage','deleteMessage','record'])
 const PRIORITY_LABELS={normal:'Normal',legal:'Prioridade legal',urgent:'Urgente'}
 const PRIORITY_ORDER=['normal','legal','urgent']
 const tabs = {dashboard:'Início',desk:'Atendimento',ranking:'Ranking',profile:'Usuário',team:'Equipe',config:'Configurações',audit:'Auditoria'}
@@ -37,12 +39,20 @@ const svgPaths = {
   moreVert:'<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
   arrowDown:'<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
   refresh:'<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
-  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  starFilled:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>',
+  pin:'<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  images:'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  messages:'<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+  wifiOff:'<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  mailDot:'<path d="M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h9"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/><circle cx="19" cy="18" r="3"/>'
 }
 const EMOJI_LIST=['😊','👋','🙏','👍','✅','📄','📋','✍️','📌','📅','⏰','📞','📍','🔒','💼','🏛️','🤝','👏','✨','ℹ️','⚠️','❗','❓','📎','📷','🎙️','📁','🔍','✔️','❤️','😁','👌']
 const dayKeyFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bahia',year:'numeric',month:'2-digit',day:'2-digit'})
 const timeOnlyFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',hour:'2-digit',minute:'2-digit'})
 const fullDayFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',day:'numeric',month:'long',year:'numeric'})
+const shortDateFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Bahia',day:'2-digit',month:'2-digit',year:'2-digit'})
 function dayKeyOf(ts){
   const n=Number(ts)
   if(!Number.isFinite(n)||n<=0)return ''
@@ -60,6 +70,14 @@ function formatTimeOnly(ts){
   const n=Number(ts)
   if(!Number.isFinite(n)||n<=0)return '—'
   try{return timeOnlyFmt.format(new Date(n))}catch{return date(ts)}
+}
+function formatListTime(ts){
+  const n=Number(ts)
+  if(!Number.isFinite(n)||n<=0)return ''
+  const key=dayKeyOf(n),now=Date.now()
+  if(key===dayKeyOf(now))return formatTimeOnly(n)
+  if(key===dayKeyOf(now-86400000))return 'Ontem'
+  try{return shortDateFmt.format(new Date(n))}catch{return date(n)}
 }
 function receiptSvg(status){
   const label=receipts[status]||''
@@ -89,6 +107,9 @@ const dialog = $('dialog')
 let state,chatId,events,context,results,noticeTimer,searchTimer,retry,version=0,busy=false,dirty=false
 let view='dashboard',filter='open',mode='send',alerts=false,renderVersion=0
 let qSector='',qService='',qPriority='',qSort='recent'
+let scopedFilter='all'
+let activeWaKey='',waSessionEpoch=0,waAbortController=new AbortController()
+let convPrefs={scope:'',favorites:new Set(),pinned:new Set(),readAt:new Map(),manualUnread:new Set()}
 let replyTarget=null
 let threadSearchOpen=false,threadSearchQuery='',threadMatchIdx=0
 let slashOpen=false,slashIndex=0
@@ -96,7 +117,7 @@ let ghostMode=false
 let emojiOpenScope=''
 let privateChatView=null
 let waContactView=null
-let waStore={contacts:[],more:false,loading:false,loaded:false,syncing:false,error:'',supported:true,lastSyncAt:null,token:0}
+let waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,token:0,allToken:0}
 let waSearchStore={query:'',contacts:[],loading:false,token:0}
 const inlineHistoryCache=new Map()
 let dropDepth=0
@@ -112,6 +133,279 @@ let pendingFile=null,archivePendingFile=null,recorder=null
 const photoCache=new Map()
 const PHOTO_TTL=300000
 let photoSession=0,photoObserver=null
+
+function waSessionKey(wa=state?.wa){
+  if(!wa||wa.status!=='online')return ''
+  const phone=typeof wa.accountPhone==='string'?wa.accountPhone.trim():''
+  const sid=typeof wa.sessionId==='string'?wa.sessionId.trim():''
+  if(!phone||!sid)return ''
+  return `${phone}|${sid}`
+}
+function isWaReady(wa=state?.wa){
+  return !!waSessionKey(wa)
+}
+function waUnavailableInfo(wa=state?.wa){
+  const status=wa?.status||'offline'
+  const err=typeof wa?.error==='string'&&wa.error.trim()?wa.error.trim():''
+  if(status==='connecting'){
+    return {
+      code:'connecting',
+      title:'Conectando ao WhatsApp…',
+      detail:err||'Aguardando o vínculo e a identificação da conta do WhatsApp. As conversas serão liberadas automaticamente assim que a sessão ficar online.'
+    }
+  }
+  if(status==='online'){
+    return {
+      code:'unidentified',
+      title:'Sessão do WhatsApp aguardando identificação',
+      detail:err||'A conexão está online, mas ainda sem número da conta ou identificador de sessão confirmados. Por segurança, as conversas permanecem bloqueadas até a validação completa.'
+    }
+  }
+  return {
+    code:'offline',
+    title:'WhatsApp desconectado',
+    detail:err||'Conecte o aparelho do tabelionato para visualizar conversas, histórico sincronizado e mídias. Enquanto desconectado, o painel mantém os dados de conversa limpos.'
+  }
+}
+function isAbortError(err){
+  return err?.name==='AbortError'||err?.code===20
+}
+function prefsScopeKey(){
+  const uid=state?.me?.id?String(state.me.id).trim():''
+  const acc=isWaReady()?String(state.wa.accountPhone).trim():''
+  if(!uid||!acc)return ''
+  return `notare.wa.prefs.v1:${uid}:${acc}`
+}
+function clearConvPrefsMemory(){
+  convPrefs={scope:'',favorites:new Set(),pinned:new Set(),readAt:new Map(),manualUnread:new Set()}
+}
+function loadConvPrefs(){
+  const scope=prefsScopeKey()
+  if(!scope){clearConvPrefsMemory();return}
+  if(convPrefs.scope===scope)return
+  const next={scope,favorites:new Set(),pinned:new Set(),readAt:new Map(),manualUnread:new Set()}
+  try{
+    const raw=localStorage.getItem(scope)
+    if(raw){
+      const parsed=JSON.parse(raw)
+      if(Array.isArray(parsed?.favorites))for(const k of parsed.favorites)if(typeof k==='string'&&k)next.favorites.add(k)
+      if(Array.isArray(parsed?.pinned))for(const k of parsed.pinned)if(typeof k==='string'&&k)next.pinned.add(k)
+      if(Array.isArray(parsed?.manualUnread))for(const k of parsed.manualUnread)if(typeof k==='string'&&k)next.manualUnread.add(k)
+      if(Array.isArray(parsed?.readAt)){
+        for(const pair of parsed.readAt){
+          if(Array.isArray(pair)&&typeof pair[0]==='string'&&Number.isFinite(Number(pair[1]))){
+            next.readAt.set(pair[0],Number(pair[1]))
+          }
+        }
+      }
+    }
+  }catch{}
+  convPrefs=next
+}
+function saveConvPrefs(){
+  const scope=prefsScopeKey()
+  if(!scope||convPrefs.scope!==scope)return
+  try{
+    const readEntries=[...convPrefs.readAt.entries()].sort((a,b)=>b[1]-a[1]).slice(0,500)
+    localStorage.setItem(scope,JSON.stringify({
+      favorites:[...convPrefs.favorites].slice(0,500),
+      pinned:[...convPrefs.pinned].slice(0,500),
+      manualUnread:[...convPrefs.manualUnread].slice(0,500),
+      readAt:readEntries
+    }))
+  }catch{}
+}
+function convKeyOf(item){
+  if(!item)return ''
+  if(typeof item==='string')return item.trim()
+  return String(item.phone||item.id||'').trim()
+}
+function isFavorited(item){
+  const k=convKeyOf(item)
+  return !!k&&convPrefs.favorites.has(k)
+}
+function isPinned(item){
+  const k=convKeyOf(item)
+  return !!k&&convPrefs.pinned.has(k)
+}
+function lastIncomingAt(c){
+  if(!c)return 0
+  let maxIn=0
+  for(const m of c.messages||[]){
+    if(m.direction==='in'&&!m.deletedAt){
+      const t=Number(m.at)||0
+      if(t>maxIn)maxIn=t
+    }
+  }
+  if(maxIn>0)return maxIn
+  if(isChatAwaiting(c))return Number(chatWaitingSince(c)||c.updatedAt||c.createdAt||0)
+  return 0
+}
+function lastHumanOutAt(c){
+  if(!c)return 0
+  let maxOut=0
+  for(const m of c.messages||[]){
+    if(m.direction==='out'&&!m.deletedAt&&m.status!=='failed'&&m.status!=='error'){
+      const t=Number(m.at)||0
+      if(t>maxOut)maxOut=t
+    }
+  }
+  return maxOut
+}
+function isUnread(item){
+  const k=convKeyOf(item)
+  if(!k)return false
+  if(convPrefs.manualUnread.has(k))return true
+  const seen=convPrefs.readAt.get(k)||0
+  if(Array.isArray(item?.messages)){
+    if(item.status!=='open'||isPrivateToOther(item))return false
+    if(Number(item.unreadCount||0)>0&&Number(item.updatedAt||lastIncomingAt(item)||1)>seen)return true
+    const inAt=lastIncomingAt(item)
+    const outAt=lastHumanOutAt(item)
+    return inAt>0&&inAt>seen&&inAt>outAt
+  }
+  if(item&&typeof item==='object'&&'privateToOther' in item){
+    if(item.privateToOther&&!admin())return false
+    const linked=state?.chats.find(c=>c.id===item.id)
+    if(linked)return isUnread(linked)
+    const ts=Number(item.updatedAt||item.waitingSince||0)
+    return !!item.awaitingReply&&ts>seen
+  }
+  if(item&&typeof item==='object'&&'phone' in item){
+    const linked=state?.chats.find(c=>(item.chatId&&c.id===item.chatId)||c.phone===item.phone)
+    if(linked&&(!isPrivateToOther(linked)||admin()))return isUnread(linked)
+    return Number(item.unreadCount||0)>0&&Number(item.lastAt||1)>seen
+  }
+  return false
+}
+function markConversationRead(item){
+  const k=convKeyOf(item)
+  if(!k||!isWaReady())return
+  loadConvPrefs()
+  const stamp=Math.max(Date.now(),Number(item?.updatedAt||item?.lastAt||lastIncomingAt(item)||0))
+  const prev=convPrefs.readAt.get(k)||0
+  const hadManual=convPrefs.manualUnread.delete(k)
+  if(stamp>prev||hadManual){
+    convPrefs.readAt.set(k,Math.max(stamp,prev))
+    saveConvPrefs()
+  }
+}
+function toggleFavorite(key){
+  const k=convKeyOf(key)
+  if(!k||!isWaReady())return
+  loadConvPrefs()
+  if(convPrefs.favorites.has(k)){convPrefs.favorites.delete(k);notice('Removida das favoritas')}
+  else{convPrefs.favorites.add(k);notice('Adicionada às favoritas')}
+  saveConvPrefs()
+  if(view==='desk'){queue();thread()}
+}
+function togglePin(key){
+  const k=convKeyOf(key)
+  if(!k||!isWaReady())return
+  loadConvPrefs()
+  if(convPrefs.pinned.has(k)){convPrefs.pinned.delete(k);notice('Conversa desafixada')}
+  else{convPrefs.pinned.add(k);notice('Conversa fixada no topo')}
+  saveConvPrefs()
+  if(view==='desk'){queue();thread()}
+}
+function toggleUnread(key){
+  const k=convKeyOf(key)
+  if(!k||!isWaReady())return
+  loadConvPrefs()
+  const linked=state?.chats.find(c=>c.phone===k||c.id===k)||waStore.contacts.find(c=>c.phone===k)||{phone:k}
+  if(isUnread(linked)){
+    markConversationRead(linked)
+    notice('Marcada como lida')
+  }else{
+    convPrefs.manualUnread.add(k)
+    saveConvPrefs()
+    notice('Marcada como não lida')
+  }
+  if(view==='desk'){queue();thread()}
+}
+function matchesScopedFilter(item){
+  if(scopedFilter==='favorites')return isFavorited(item)
+  if(scopedFilter==='pinned')return isPinned(item)
+  if(scopedFilter==='unread')return isUnread(item)
+  return true
+}
+function sortPinnedFirst(items,baseCompare){
+  return [...items].sort((a,b)=>{
+    const pa=isPinned(a)?0:1,pb=isPinned(b)?0:1
+    if(pa!==pb)return pa-pb
+    return baseCompare(a,b)
+  })
+}
+function closeNotareGallery(){
+  try{
+    if(typeof window.NotareGallery?.close==='function')window.NotareGallery.close()
+  }catch{}
+}
+function closeConversationDialogs(){
+  const isConvDialog=!!(historyModal||archiveModal||quickSearchOpen||dialog.querySelector('[data-form="edit"],[data-form="transfer"],[data-form="release"],[data-form="declineTransfer"],[data-form="editMessage"],[data-form="start"]'))
+  closeHistory()
+  closeArchive()
+  quickSearchOpen=false
+  if(dialog.open&&isConvDialog){
+    dialog.classList.remove('wide','archive-dialog')
+    dialog.removeAttribute('aria-describedby')
+    dialog.close()
+    dialog.replaceChildren()
+  }
+}
+function clearConversationDom(){
+  $('#desk')?.classList.remove('active')
+  const hist=$('#history')
+  if(hist){
+    delete hist.dataset.id
+    hist.replaceChildren()
+  }
+  $('header')?.replaceChildren()
+  $('footer')?.replaceChildren()
+  $('#list')?.replaceChildren()
+  $('#filters')?.replaceChildren()
+  $('#thread-banners')?.remove()
+  $('#wa-all-bar')?.remove()
+  $('#wa-quick-filters')?.remove()
+  $('#q-subfilters')?.remove()
+  $('#drop-overlay')?.remove()
+  $('#scroll-bottom-btn')?.remove()
+}
+function resetWaSessionState({clearDom=true,closeDialogs=true}={}){
+  waSessionEpoch++
+  try{waAbortController.abort()}catch{}
+  waAbortController=new AbortController()
+  clearTimeout(searchTimer)
+  chatId=null
+  privateChatView=null
+  waContactView=null
+  results=null
+  pendingFile=null
+  archivePendingFile=null
+  replyTarget=null
+  threadSearchOpen=false
+  threadSearchQuery=''
+  threadMatchIdx=0
+  slashOpen=false
+  slashIndex=0
+  emojiOpenScope=''
+  dropDepth=0
+  scopedFilter='all'
+  qSector='';qService='';qPriority=''
+  drafts.clear()
+  inlineHistoryCache.clear()
+  clearPhotos()
+  clearConvPrefsMemory()
+  stopRecording(true)
+  closeLightbox()
+  closeNotareGallery()
+  waStore={contacts:[],more:false,loading:false,loadingAll:false,loaded:false,loadedAll:false,pagesLoaded:0,syncing:false,error:'',supported:true,lastSyncAt:null,token:waStore.token+1,allToken:waStore.allToken+1}
+  waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+  if(closeDialogs)closeConversationDialogs()
+  const qEl=$('#query')
+  if(qEl)qEl.value=''
+  if(clearDom)clearConversationDom()
+}
 
 function sectorList(){
   return Array.isArray(state?.sectors)&&state.sectors.length?state.sectors:DEFAULT_SECTORS
@@ -262,17 +556,17 @@ function applyPhotoToDom(id,url){
   }
 }
 async function loadPhoto(id){
-  if(!id||!state)return
+  if(!id||!state||!isWaReady())return
   const cached=photoCache.get(id)
   if(cached && cached.until>Date.now()){
     if(cached.status==='ok'&&cached.url)applyPhotoToDom(id,cached.url)
     return
   }
-  const sess=photoSession
+  const sess=photoSession,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   photoCache.set(id,{status:'loading',url:cached?.url||null,until:Date.now()+30000})
   try{
-    const res=await fetch('/api/photo?chatId='+encodeURIComponent(id),{cache:'no-store'})
-    if(sess!==photoSession||!state)return
+    const res=await fetch('/api/photo?chatId='+encodeURIComponent(id),{cache:'no-store',signal})
+    if(sess!==photoSession||waSessionEpoch!==epoch||activeWaKey!==key||!state||!isWaReady())return
     if(res.status===401){lock();return}
     if(res.status===404||res.status===204||!res.ok){
       if(cached?.url)URL.revokeObjectURL(cached.url)
@@ -280,7 +574,7 @@ async function loadPhoto(id){
       return
     }
     const blob=await res.blob()
-    if(sess!==photoSession||!state)return
+    if(sess!==photoSession||waSessionEpoch!==epoch||activeWaKey!==key||!state||!isWaReady())return
     if(!blob.size||!blob.type.startsWith('image/')){
       if(cached?.url)URL.revokeObjectURL(cached.url)
       photoCache.set(id,{status:'none',url:null,until:Date.now()+PHOTO_TTL})
@@ -290,12 +584,13 @@ async function loadPhoto(id){
     const url=URL.createObjectURL(blob)
     photoCache.set(id,{status:'ok',url,until:Date.now()+PHOTO_TTL})
     applyPhotoToDom(id,url)
-  }catch{
-    if(sess===photoSession)photoCache.set(id,{status:'none',url:null,until:Date.now()+60000})
+  }catch(e){
+    if(isAbortError(e))return
+    if(sess===photoSession&&waSessionEpoch===epoch)photoCache.set(id,{status:'none',url:null,until:Date.now()+60000})
   }
 }
 function observeAvatars(root=document){
-  if(!state)return
+  if(!state||!isWaReady())return
   const nodes=[...root.querySelectorAll('.avatar[data-photo-chat]')]
   if(!nodes.length)return
   if(!('IntersectionObserver' in window)){
@@ -434,6 +729,7 @@ function renderComposerBars(){
   if(archTa)archTa.required=!archivePendingFile
 }
 async function startRecording(scope){
+  if(!isWaReady()){notice('Conecte o WhatsApp para gravar e enviar áudios.');return}
   if(recorder){stopRecording(true);return}
   if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined'){
     notice('Gravação de áudio indisponível neste navegador. Você pode anexar um arquivo de áudio pelo botão de anexo.')
@@ -489,9 +785,11 @@ async function startRecording(scope){
   renderComposerBars()
 }
 async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=false,replyToId='',unsigned=ghostMode}){
+  if(!isWaReady())throw Error('WhatsApp desconectado. Conecte o aparelho para enviar anexos.')
   if(busy)throw Error('Aguarde a operação em andamento')
   if(!file||!file.size)throw Error('Selecione um arquivo válido')
   if(file.size>10485760)throw Error('Arquivo acima do limite de 10 MiB')
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   busy=true;version++
   try{
     const params=new URLSearchParams()
@@ -502,9 +800,10 @@ async function uploadMedia({chatId:cid='',phone='',name='',file,caption='',ptt=f
     if(ptt)headers['X-Ptt']='1'
     if(cid&&replyToId)headers['X-Reply-To']=replyToId
     if(unsigned)headers['X-Unsigned']='1'
-    const res=await fetch('/api/send-media?'+params.toString(),{method:'POST',headers,body:file})
+    const res=await fetch('/api/send-media?'+params.toString(),{method:'POST',headers,body:file,signal})
     if(res.status===401)lock()
     const data=await res.json()
+    if(waSessionEpoch!==epoch||activeWaKey!==key)throw Error('Sessão do WhatsApp alterada durante o envio')
     if(!res.ok||data.error)throw Error(data.error||'Falha ao enviar anexo')
     receive(data)
     if($('#query').value)dirty=true
@@ -538,37 +837,18 @@ function notice(text){
 }
 function lock(){
   events?.close()
-  events=state=chatId=results=null
+  events=state=null
   dirty=false
-  pendingFile=null
-  archivePendingFile=null
-  replyTarget=null
-  threadSearchOpen=false
-  threadSearchQuery=''
-  threadMatchIdx=0
-  slashOpen=false
-  slashIndex=0
   ghostMode=false
-  emojiOpenScope=''
-  privateChatView=null
-  waContactView=null
-  waStore={contacts:[],more:false,loading:false,loaded:false,syncing:false,error:'',supported:true,lastSyncAt:null,token:waStore.token+1}
-  waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
-  inlineHistoryCache.clear()
-  dropDepth=0
-  closeLightbox()
-  qSector='';qService='';qPriority='';qSort='recent'
-  drafts.clear()
-  stopRecording(true)
-  quickSearchOpen=false
+  qSort='recent'
+  activeWaKey=''
+  resetWaSessionState({clearDom:true,closeDialogs:false})
   closeHistory()
   closeArchive()
-  clearPhotos()
+  quickSearchOpen=false
   returnFocus=null
   $('aside').classList.remove('expanded')
   $('#menu').setAttribute('aria-expanded','false')
-  $('#desk').classList.remove('active')
-  delete $('#history').dataset.id
   alerts=false
   context?.close()
   context=null
@@ -583,45 +863,53 @@ function lock(){
   $('#query').value=''
   $('#credentials').reset()
   for(const q of ['header','footer','#list','#history','#page','#profile','nav','#connection','#filters']) $(q).replaceChildren()
-  $('#q-subfilters')?.remove()
   $('#wa-sync-bar')?.remove()
-  $('#thread-banners')?.remove()
-  $('#scroll-bottom-btn')?.remove()
-  $('#drop-overlay')?.remove()
   delete $('nav').dataset.key
   delete $('#profile').dataset.key
   $('#page').classList.remove('tools-page','ranking-page')
   $('#queue .icon-btn')?.remove()
   view='dashboard';filter='open';mode='send'
 }
-async function request(body,q){
+async function request(body,q,signal){
   const res=await fetch(body?'/api/action':'/api/state'+(q?'?q='+encodeURIComponent(q):''),{
-    cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+    cache:'no-store',...(signal?{signal}:{}),...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
   })
   if(res.status===401) lock()
   const data=await res.json()
   if(!res.ok || data.error) throw Error(data.error || 'Falha na solicitação')
   return data
 }
-async function fetchHistoryPage({chatId:cid='',phone='',before='',q=''}){
+async function fetchHistoryPage({chatId:cid='',phone='',before='',q='',signal=waAbortController.signal}){
+  if(!isWaReady())throw Error('WhatsApp desconectado. Conecte a sessão para consultar o histórico.')
+  const epoch=waSessionEpoch,key=activeWaKey
   const params=new URLSearchParams()
   if(phone)params.set('phone',phone)
   else if(cid)params.set('chatId',cid)
   if(before)params.set('before',before)
   if(q)params.set('q',q)
-  const res=await fetch('/api/history?'+params.toString(),{cache:'no-store'})
+  const res=await fetch('/api/history?'+params.toString(),{cache:'no-store',signal})
+  if(waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady())throw Object.assign(new Error('Sessão alterada'),{name:'AbortError'})
   if(res.status===401){lock();throw Error('Sessão expirada')}
   let data=null
   try{data=await res.json()}catch{}
-  if(!res.ok || data?.error) throw Error(data?.error || (res.status===404?'Histórico indisponível nesta versão do servidor':'Não foi possível carregar o histórico'))
+  if(waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady())throw Object.assign(new Error('Sessão alterada'),{name:'AbortError'})
+  if(!res.ok || data?.error){
+    const err=Error(data?.error || (res.status===404?'Histórico indisponível nesta versão do servidor':'Não foi possível carregar o histórico'))
+    err.status=res.status
+    throw err
+  }
   return {messages:Array.isArray(data?.messages)?data.messages:[],nextBefore:typeof data?.nextBefore==='string'&&data.nextBefore?data.nextBefore:null}
 }
-async function fetchArchiveContacts(q='',offset=0){
+async function fetchArchiveContacts(q='',offset=0,signal=waAbortController.signal){
+  if(!isWaReady())throw Error('WhatsApp desconectado. Conecte a sessão para listar conversas.')
+  const epoch=waSessionEpoch,key=activeWaKey
   const params=new URLSearchParams({q,offset:String(offset)})
-  const res=await fetch('/api/whatsapp?'+params.toString(),{cache:'no-store'})
+  const res=await fetch('/api/whatsapp?'+params.toString(),{cache:'no-store',signal})
+  if(waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady())throw Object.assign(new Error('Sessão alterada'),{name:'AbortError'})
   if(res.status===401){lock();throw Error('Sessão expirada')}
   let data=null
   try{data=await res.json()}catch{}
+  if(waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady())throw Object.assign(new Error('Sessão alterada'),{name:'AbortError'})
   if(!res.ok || data?.error){
     const err=Error(data?.error || (res.status===404?'Acervo do WhatsApp indisponível nesta versão do servidor':'Não foi possível carregar o acervo'))
     err.status=res.status
@@ -630,60 +918,153 @@ async function fetchArchiveContacts(q='',offset=0){
   return {contacts:Array.isArray(data?.contacts)?data.contacts:[],more:!!data?.more,syncing:!!data?.syncing}
 }
 async function loadWaContacts(more=false){
-  if(!state||!hasArchiveContract(state)||!waStore.supported)return
+  if(!state||!isWaReady()||!hasArchiveContract(state)||!waStore.supported)return
+  if(waStore.loadingAll)return
   if(waStore.loading&&more)return
-  const tok=++waStore.token
+  const tok=++waStore.token,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   const offset=more?waStore.contacts.length:0
   waStore.loading=true
   waStore.error=''
   if(view==='desk'&&filter==='whatsapp')queue()
   try{
-    const data=await fetchArchiveContacts('',offset)
-    if(!state||waStore.token!==tok)return
+    const data=await fetchArchiveContacts('',offset,signal)
+    if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||waStore.token!==tok)return
     if(more){
       const seen=new Set(waStore.contacts.map(x=>x.phone))
       waStore.contacts=[...waStore.contacts,...data.contacts.filter(x=>!seen.has(x.phone))]
+      waStore.pagesLoaded=Math.max(1,waStore.pagesLoaded)+1
     }else{
       waStore.contacts=data.contacts
+      waStore.pagesLoaded=1
     }
     waStore.more=data.more
+    waStore.loadedAll=!data.more
     waStore.syncing=data.syncing
     waStore.loaded=true
     waStore.loading=false
     waStore.lastSyncAt=state.wa?.lastSyncAt??waStore.lastSyncAt
     if(view==='desk')queue()
   }catch(e){
-    if(waStore.token!==tok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||activeWaKey!==key||waStore.token!==tok)return
     waStore.loading=false
     if(e?.status===404){waStore.supported=false;waStore.loaded=true;return}
-    waStore.error=e?.message||''
-    if(view==='desk'&&filter==='whatsapp')queue()
+    waStore.error=e?.message||'Não foi possível carregar as conversas do WhatsApp'
+    if(view==='desk')queue()
+  }
+}
+function stopLoadAllWaContacts(){
+  if(!waStore.loadingAll)return
+  waStore.allToken++
+  waStore.loadingAll=false
+  waStore.loading=false
+  if(view==='desk')queue()
+  notice(`Carregamento pausado com ${waStore.contacts.length} conversas carregadas.`)
+}
+async function loadAllWaContacts(){
+  if(!state||!isWaReady()){
+    notice('Conecte o WhatsApp para carregar todas as conversas.')
+    return
+  }
+  if(!hasArchiveContract(state)||!waStore.supported){
+    notice('Listagem de conversas sincronizadas indisponível nesta versão do servidor.')
+    return
+  }
+  if(waStore.loadingAll)return
+  const allTok=++waStore.allToken
+  const tok=++waStore.token
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
+  waStore.loadingAll=true
+  waStore.loading=true
+  waStore.loadedAll=false
+  waStore.error=''
+  waStore.contacts=[]
+  waStore.more=false
+  waStore.pagesLoaded=0
+  if(view==='desk')queue()
+  try{
+    const seen=new Set()
+    let offset=0,pages=0
+    const MAX_PAGES=200
+    while(pages<MAX_PAGES){
+      const data=await fetchArchiveContacts('',offset,signal)
+      if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||waStore.allToken!==allTok||waStore.token!==tok)return
+      pages++
+      let added=0
+      for(const item of data.contacts){
+        if(!item?.phone||seen.has(item.phone))continue
+        seen.add(item.phone)
+        waStore.contacts.push(item)
+        added++
+      }
+      waStore.pagesLoaded=pages
+      waStore.more=!!data.more
+      waStore.syncing=!!data.syncing
+      waStore.loaded=true
+      waStore.lastSyncAt=state.wa?.lastSyncAt??waStore.lastSyncAt
+      offset+=data.contacts.length
+      if(view==='desk')queue()
+      if(!data.more||data.contacts.length===0||added===0)break
+    }
+    if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||waStore.allToken!==allTok)return
+    waStore.loadingAll=false
+    waStore.loading=false
+    waStore.loadedAll=!waStore.more
+    if(view==='desk')queue()
+    notice(waStore.contacts.length?`Todas as conversas carregadas (${waStore.contacts.length}).`:'Nenhuma conversa sincronizada disponível no WhatsApp.')
+  }catch(e){
+    if(isAbortError(e)||waSessionEpoch!==epoch||activeWaKey!==key||waStore.allToken!==allTok)return
+    waStore.loadingAll=false
+    waStore.loading=false
+    if(e?.status===404){waStore.supported=false;waStore.loaded=true}
+    else waStore.error=e?.message||'Não foi possível carregar todas as conversas do WhatsApp'
+    if(view==='desk')queue()
+    if(waStore.error)notice(waStore.error)
   }
 }
 async function loadWaSearch(q){
   const clean=String(q||'').trim()
-  if(!state||!clean||!hasArchiveContract(state)||!waStore.supported){
+  if(!state||!isWaReady()||!clean||!hasArchiveContract(state)||!waStore.supported){
     waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
     return
   }
-  const tok=++waSearchStore.token
+  const tok=++waSearchStore.token,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   waSearchStore.query=clean
   waSearchStore.loading=true
+  waSearchStore.contacts=[]
+  if(view==='desk'&&filter==='whatsapp')queue()
   try{
-    const data=await fetchArchiveContacts(clean,0)
-    if(!state||waSearchStore.token!==tok||$('#query')?.value.trim()!==clean)return
-    waSearchStore.contacts=data.contacts
+    const seen=new Set(),collected=[]
+    let offset=0,pages=0
+    const MAX_SEARCH_PAGES=20
+    while(pages<MAX_SEARCH_PAGES){
+      const data=await fetchArchiveContacts(clean,offset,signal)
+      if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||waSearchStore.token!==tok||$('#query')?.value.trim()!==clean)return
+      pages++
+      let added=0
+      for(const item of data.contacts){
+        if(!item?.phone||seen.has(item.phone))continue
+        seen.add(item.phone)
+        collected.push(item)
+        added++
+      }
+      waSearchStore.contacts=[...collected]
+      offset+=data.contacts.length
+      if(view==='desk')queue()
+      if(!data.more||data.contacts.length===0||added===0)break
+    }
+    if(waSearchStore.token!==tok||waSessionEpoch!==epoch)return
     waSearchStore.loading=false
     if(view==='desk')queue()
   }catch(e){
-    if(waSearchStore.token!==tok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||waSearchStore.token!==tok)return
     waSearchStore.loading=false
     if(e?.status===404)waStore.supported=false
     waSearchStore.contacts=[]
+    if(view==='desk'&&filter==='whatsapp')queue()
   }
 }
 async function loadInlineHistory(cid,older=false,{silent=true}={}){
-  if(!state||!cid||!waStore.supported)return
+  if(!state||!isWaReady()||!cid||!waStore.supported)return
   const c=state.chats.find(x=>x.id===cid)
   if(!c||!hasHistoryContract(c))return
   let entry=inlineHistoryCache.get(cid)
@@ -693,13 +1074,13 @@ async function loadInlineHistory(cid,older=false,{silent=true}={}){
   }
   const before=older?entry.nextBefore:''
   if(older&&!before)return
-  const tok=++entry.token
+  const tok=++entry.token,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   entry.loading=true
   if(!silent)entry.error=''
   if(view==='desk'&&chatId===cid)renderInlineHistoryTopBar(c,entry)
   try{
-    const data=await fetchHistoryPage({chatId:cid,before})
-    if(!state||inlineHistoryCache.get(cid)?.token!==tok)return
+    const data=await fetchHistoryPage({chatId:cid,before,signal})
+    if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||inlineHistoryCache.get(cid)?.token!==tok)return
     entry.messages=older?[...entry.messages,...data.messages]:data.messages
     entry.nextBefore=data.nextBefore
     entry.loaded=true
@@ -708,7 +1089,7 @@ async function loadInlineHistory(cid,older=false,{silent=true}={}){
     entry.lastSyncAt=state.wa?.lastSyncAt??null
     if(view==='desk'&&chatId===cid)thread({preserveScroll:older})
   }catch(e){
-    if(inlineHistoryCache.get(cid)?.token!==tok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||activeWaKey!==key||inlineHistoryCache.get(cid)?.token!==tok)return
     entry.loading=false
     if(e?.status===404||/indisponível/i.test(e?.message||'')){
       entry.loaded=true
@@ -719,17 +1100,17 @@ async function loadInlineHistory(cid,older=false,{silent=true}={}){
   }
 }
 async function loadWaContactMessages(older=false){
-  if(!state||!waContactView)return
+  if(!state||!isWaReady()||!waContactView)return
   const target=waContactView
-  const tok=++target.token
+  const tok=++target.token,epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   const before=older?target.nextBefore:''
   if(older&&!before)return
   target.loading=true
   target.error=''
   thread()
   try{
-    const data=await fetchHistoryPage({phone:target.phone,before,q:target.q||''})
-    if(!state||!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
+    const data=await fetchHistoryPage({phone:target.phone,before,q:target.q||'',signal})
+    if(!state||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
     const clean=data.messages.filter(m=>m.direction!=='note')
     target.messages=older?[...target.messages,...clean]:clean
     target.nextBefore=data.nextBefore
@@ -737,7 +1118,7 @@ async function loadWaContactMessages(older=false){
     target.loading=false
     thread({preserveScroll:older})
   }catch(e){
-    if(!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||activeWaKey!==key||!waContactView||waContactView.phone!==target.phone||waContactView.token!==tok)return
     target.loading=false
     target.error=e?.message||'Não foi possível carregar as mensagens do WhatsApp'
     thread()
@@ -745,6 +1126,8 @@ async function loadWaContactMessages(older=false){
 }
 function openWaContact(phone,fallbackName=''){
   if(!state||!phone)return
+  if(!isWaReady()){notice('Conecte o WhatsApp para abrir conversas.');return}
+  closeNotareGallery()
   const linked=state.chats.find(c=>c.phone===phone)
   if(linked&&(!isPrivateToOther(linked)||admin())){
     openChat(linked.id)
@@ -782,8 +1165,134 @@ function openWaContact(phone,fallbackName=''){
     q:'',
     token:0
   }
+  markConversationRead(known||{phone})
   navigate('desk')
   void loadWaContactMessages(false)
+}
+function normalizeGalleryMessage(m,contactLike,source='chat'){
+  const url=safeMediaUrl(m.media)
+  const mime=String(m.media?.mime||'').split(';')[0].trim().toLowerCase()
+  const inferredKind=m.kind||(
+    mime.startsWith('image/')?'image':
+    mime.startsWith('video/')?'video':
+    mime.startsWith('audio/')?'audio':
+    mime.includes('vcard')?'contact':
+    url?'document':'text'
+  )
+  return {
+    id:String(m.id||m.external||`${source}-${m.at||0}`),
+    external:m.external||null,
+    at:Number(m.at)||0,
+    direction:m.direction==='out'?'out':'in',
+    authorName:authorOf(m,contactLike,source==='whatsapp'),
+    text:String(m.text||''),
+    kind:inferredKind,
+    source,
+    recoverable:!!m.recoverable,
+    media:url?{
+      id:String(m.media?.id||m.id||''),
+      url,
+      name:String(m.media?.name||'anexo'),
+      mime,
+      size:Number.isFinite(Number(m.media?.size))?Number(m.media.size):null
+    }:null
+  }
+}
+function collectGalleryPayload(){
+  if(!state||!isWaReady())return null
+  const c=chat()
+  if(c){
+    const histEntry=inlineHistoryCache.get(c.id)
+    const out=[],seenIds=new Set(),seenExt=new Set()
+    const push=(m,source)=>{
+      if(!m||m.direction==='note'||m.deletedAt)return
+      if(m.id&&seenIds.has(m.id))return
+      if(m.external&&seenExt.has(m.external))return
+      if(m.id)seenIds.add(m.id)
+      if(m.external)seenExt.add(m.external)
+      out.push(normalizeGalleryMessage(m,c,source))
+    }
+    for(const m of c.messages||[])push(m,'chat')
+    for(const r of histEntry?.messages||[])push(r,'whatsapp')
+    out.sort((a,b)=>(a.at-b.at)||a.id.localeCompare(b.id))
+    return {title:`Mídias · ${c.name||c.phone}`,messages:out}
+  }
+  if(waContactView){
+    const wv=waContactView
+    const out=(wv.messages||[])
+      .filter(m=>m&&m.direction!=='note'&&!m.deletedAt)
+      .map(m=>normalizeGalleryMessage(m,wv,'whatsapp'))
+      .sort((a,b)=>(a.at-b.at)||a.id.localeCompare(b.id))
+    return {title:`Mídias · ${wv.name||wv.phone}`,messages:out}
+  }
+  return null
+}
+function countGalleryItems(c,wv=null){
+  const list=c
+    ? [...(c.messages||[]),...(inlineHistoryCache.get(c.id)?.messages||[])]
+    : (wv?.messages||[])
+  const seen=new Set()
+  let count=0
+  for(const m of list){
+    if(!m||m.direction==='note'||m.deletedAt)continue
+    const key=m.id||m.external||`${m.at}:${m.text}`
+    if(seen.has(key))continue
+    seen.add(key)
+    const hasMedia=!!safeMediaUrl(m.media)
+    const hasLink=/https?:\/\/\S+/i.test(String(m.text||''))
+    if(hasMedia||hasLink)count++
+  }
+  return count
+}
+function jumpToThreadMessage(refId,refExt=''){
+  const log=$('#history')
+  if(!log)return false
+  let target=null
+  if(refId){
+    const escId=CSS.escape(String(refId))
+    target=log.querySelector(`[data-msg-id="${escId}"],[data-wa-msg-id="${escId}"]`)
+  }
+  if(!target&&refExt){
+    const escExt=CSS.escape(String(refExt))
+    target=log.querySelector(`[data-ext-id="${escExt}"]`)
+  }
+  if(!target){
+    notice('Mensagem não encontrada nas páginas carregadas desta conversa.')
+    return false
+  }
+  target.scrollIntoView({behavior:'smooth',block:'center'})
+  flashBubble(target)
+  return true
+}
+function openNotareGallery(){
+  if(!isWaReady()){
+    notice('Conecte o WhatsApp para abrir a galeria de mídias.')
+    return
+  }
+  const payload=collectGalleryPayload()
+  if(!payload){
+    notice('Selecione uma conversa para abrir a galeria de mídias.')
+    return
+  }
+  if(typeof window.NotareGallery?.open!=='function'){
+    notice('Galeria de mídias indisponível neste carregamento.')
+    return
+  }
+  const openEpoch=waSessionEpoch,openKey=activeWaKey
+  window.NotareGallery.open({
+    messages:payload.messages,
+    title:payload.title,
+    onJump(target){
+      if(waSessionEpoch!==openEpoch||activeWaKey!==openKey||!isWaReady()){
+        closeNotareGallery()
+        return
+      }
+      closeNotareGallery()
+      const refId=typeof target==='string'?target:(target?.id||'')
+      const refExt=typeof target==='object'&&target?(target.external||''):''
+      jumpToThreadMessage(refId,refExt)
+    }
+  })
 }
 function ensureLightbox(){
   let box=$('#lightbox')
@@ -866,32 +1375,12 @@ function ping(text){
 function receive(data,external=false){
   if(!data.me)return lock()
   if(state && state.me.id!==data.me.id) lock()
-  const prevWaStatus=state?.wa?.status||null
-  if(state){
-    const old=new Map(state.chats.map(c=>[c.id,c]))
-    if(state.wa.status==='online' && data.wa.status!=='online'){
-      notice('WhatsApp desconectado')
-      ping('WhatsApp desconectado')
-    }
-    if(external){
-      for(const c of data.chats){
-        if(c.status!=='open'||isPrivateToOther(c))continue
-        const prev=old.get(c.id)
-        if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
-          ping('Novo atendimento ou mensagem pendente')
-          break
-        }
-      }
-    }
-    if(state.me.role!==data.me.role){
-      closeHistory()
-      closeArchive()
-      dialog.classList.remove('wide','archive-dialog')
-      dialog.close()
-      $('#page').replaceChildren()
-    }
-  }
-  const editing=external && state?.me.role===data.me.role && (view==='dashboard'||view==='ranking') && $('#page')?.contains(document.activeElement) && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)
+  const prevKey=activeWaKey
+  const nextKey=waSessionKey(data.wa)
+  const hadState=!!state
+  const prevChats=hadState?new Map(state.chats.map(c=>[c.id,c])):null
+  const prevRole=state?.me?.role||null
+  const editing=external && prevRole===data.me.role && (view==='dashboard'||view==='ranking') && $('#page')?.contains(document.activeElement) && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)
   state=data
   if(!events){
     events=new EventSource('/api/events')
@@ -901,55 +1390,99 @@ function receive(data,external=false){
   }
   $('#login').hidden=true
   $('#shell').hidden=false
-  if(chatId && !chat()){
-    const claimedItem=Array.isArray(data.allActive)?data.allActive.find(x=>x.id===chatId):null
-    if(claimedItem && !admin()){
-      privateChatView=claimedItem
-    }
-    chatId=null
-    pendingFile=null
-    replyTarget=null
-    emojiOpenScope=''
-    if(recorder?.scope==='main')stopRecording(true)
+
+  if(prevRole && prevRole!==data.me.role){
     closeHistory()
-    if(!archiveModal){
+    closeArchive()
+    closeNotareGallery()
+    dialog.classList.remove('wide','archive-dialog')
+    dialog.close()
+    $('#page').replaceChildren()
+  }
+
+  if(nextKey!==prevKey){
+    activeWaKey=nextKey
+    resetWaSessionState({clearDom:true,closeDialogs:true})
+    if(nextKey){
+      loadConvPrefs()
+      if(prevKey){
+        notice('Sessão do WhatsApp alterada. Painel atualizado para a nova conta.')
+      }
+    }else if(prevKey){
+      notice('WhatsApp desconectado. Conversas, rascunhos e mídias foram limpos.')
+      ping('WhatsApp desconectado')
+    }
+  }else if(nextKey){
+    loadConvPrefs()
+  }
+
+  if(external && nextKey && prevKey===nextKey && prevChats){
+    for(const c of data.chats){
+      if(c.status!=='open'||isPrivateToOther(c))continue
+      const prev=prevChats.get(c.id)
+      if((!c.ownerId || c.ownerId===data.me.id) && (!prev || prev.ownerId!==c.ownerId || prev.sector!==c.sector || prev.pendingOwnerId!==c.pendingOwnerId || c.messages.slice(prev.messages.length).some(m=>m.direction==='in'))){
+        ping('Novo atendimento ou mensagem pendente')
+        break
+      }
+    }
+  }
+
+  if(isWaReady()){
+    if(chatId && !chat()){
+      const claimedItem=Array.isArray(data.allActive)?data.allActive.find(x=>x.id===chatId):null
+      if(claimedItem && !admin()){
+        privateChatView=claimedItem
+      }
+      chatId=null
+      pendingFile=null
+      replyTarget=null
+      emojiOpenScope=''
+      if(recorder?.scope==='main')stopRecording(true)
+      closeHistory()
+      closeNotareGallery()
+      if(!archiveModal){
+        dialog.classList.remove('wide','archive-dialog')
+        dialog.close()
+      }
+    }
+    if(privateChatView){
+      const nowAccessible=state.chats.find(c=>c.id===privateChatView.id)
+      if(nowAccessible && (!isPrivateToOther(nowAccessible)||admin())){
+        chatId=nowAccessible.id
+        privateChatView=null
+      }else if(Array.isArray(state.allActive)){
+        const updated=state.allActive.find(x=>x.id===privateChatView.id)
+        privateChatView=updated||null
+      }
+    }
+    if(chatId){
+      const cur=chat()
+      if(cur&&view==='desk')markConversationRead(cur)
+    }
+    if(historyModal && (!state.chats.some(c=>c.id===historyModal.chatId) || !hasHistoryContract(state.chats.find(c=>c.id===historyModal.chatId)))){
+      closeHistory()
       dialog.classList.remove('wide','archive-dialog')
       dialog.close()
     }
-  }
-  if(privateChatView){
-    const nowAccessible=state.chats.find(c=>c.id===privateChatView.id)
-    if(nowAccessible && (!isPrivateToOther(nowAccessible)||admin())){
-      chatId=nowAccessible.id
-      privateChatView=null
-    }else if(Array.isArray(state.allActive)){
-      const updated=state.allActive.find(x=>x.id===privateChatView.id)
-      privateChatView=updated||null
+    if(archiveModal && !admin() && archiveModal.selected && !state.chats.some(c=>c.phone===archiveModal.selected.phone)){
+      closeArchive()
+      dialog.classList.remove('wide','archive-dialog')
+      dialog.close()
     }
-  }
-  if(historyModal && (!state.chats.some(c=>c.id===historyModal.chatId) || !hasHistoryContract(state.chats.find(c=>c.id===historyModal.chatId)))){
-    closeHistory()
-    dialog.classList.remove('wide','archive-dialog')
-    dialog.close()
-  }
-  if(archiveModal && !admin() && archiveModal.selected && !state.chats.some(c=>c.phone===archiveModal.selected.phone)){
-    closeArchive()
-    dialog.classList.remove('wide','archive-dialog')
-    dialog.close()
-  }
-  if(hasArchiveContract(state) && waStore.supported){
-    const waJustOnline=state.wa?.status==='online' && prevWaStatus!==null && prevWaStatus!=='online'
-    const syncChanged=!!state.wa?.lastSyncAt && state.wa.lastSyncAt!==waStore.lastSyncAt
-    if((!waStore.loaded && !waStore.loading) || waJustOnline || syncChanged){
-      void loadWaContacts(false)
-    }
-    if(syncChanged && chatId && inlineHistoryCache.has(chatId)){
-      void loadInlineHistory(chatId,false,{silent:true})
+    if(hasArchiveContract(state) && waStore.supported && !waStore.loadingAll){
+      const waJustReady=!!nextKey && nextKey!==prevKey
+      const syncChanged=!!state.wa?.lastSyncAt && state.wa.lastSyncAt!==waStore.lastSyncAt
+      if((!waStore.loaded && !waStore.loading) || waJustReady || syncChanged){
+        void loadWaContacts(false)
+      }
+      if(syncChanged && chatId && inlineHistoryCache.has(chatId)){
+        void loadInlineHistory(chatId,false,{silent:true})
+      }
     }
   }
   render(editing)
-  if(historyModal && dialog.open) renderHistoryBody('keep')
-  if(archiveModal && dialog.open){
+  if(isWaReady() && historyModal && dialog.open) renderHistoryBody('keep')
+  if(isWaReady() && archiveModal && dialog.open){
     renderArchiveContacts()
     renderArchiveDetail('keep')
   }
@@ -962,7 +1495,7 @@ async function refresh(){
     const data=await request()
     if(v!==version)return
     receive(data,true)
-    await search()
+    if(isWaReady())await search()
   }catch(e){
     if(v!==version)return
     notice(e.message)
@@ -971,50 +1504,61 @@ async function refresh(){
 }
 async function search(){
   const q=$('#query').value.trim(),v=version
-  if(!state || !q){
+  if(!state || !isWaReady() || !q){
     results=null
     waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
     return
   }
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   void loadWaSearch(q)
   try{
-    const data=await request(null,q)
+    const data=await request(null,q,signal)
+    if(waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady())return
     if(v===version && q===$('#query').value.trim()){
       results=new Set(data.chats.map(c=>c.id))
       queue()
     }
-  }catch(e){notice(e.message)}
+  }catch(e){if(!isAbortError(e))notice(e.message)}
 }
 $('#query').oninput=()=>{
   clearTimeout(searchTimer)
   results=null
+  if(!isWaReady()){
+    $('#query').value=''
+    return
+  }
   const q=$('#query').value.trim()
   if(!q){
     waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
     queue()
   }else{
+    if(filter==='whatsapp'&&waStore.contacts.length)queue()
     searchTimer=setTimeout(search,260)
   }
 }
 async function act(body){
+  if(WA_GATED_ACTIONS.has(body?.action) && !isWaReady()){
+    throw Error('WhatsApp desconectado ou sem sessão identificada. Conecte o WhatsApp para usar conversas.')
+  }
   if(busy)throw Error('Aguarde a operação em andamento')
   busy=true;version++
   try{
     const data=await request(body)
     if(body.action==='logout'){lock();return data}
-    if(body.action==='start'||body.action==='openWhatsapp'){
+    if((body.action==='start'||body.action==='openWhatsapp') && isWaReady(data.wa)){
       const found=data.chats.find(c=>c.phone===body.phone)
       if(found){
+        closeNotareGallery()
         chatId=found.id
         privateChatView=null
         waContactView=null
-        mode='send';filter='open';results=null;$('#query').value=''
+        mode='send';filter='open';scopedFilter='all';results=null;$('#query').value=''
         waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
       }
     }
     if(body.action==='login'){$('#credentials').reset();view='dashboard'}
     receive(data)
-    if($('#query').value) dirty=true
+    if($('#query').value && isWaReady()) dirty=true
     return data
   }finally{
     busy=false
@@ -1022,9 +1566,13 @@ async function act(body){
   }
 }
 function openChat(id){
+  if(id && !isWaReady()){
+    notice('Conecte o WhatsApp para acessar as conversas.')
+    return
+  }
   if(chatId!==id){
     const curTa=$('#compose textarea')
-    if(chatId&&curTa)drafts.set(chatId+':'+mode,curTa.value)
+    if(chatId&&curTa&&isWaReady())drafts.set(chatId+':'+mode,curTa.value)
     pendingFile=null
     replyTarget=null
     emojiOpenScope=''
@@ -1036,6 +1584,7 @@ function openChat(id){
     if(recorder?.scope==='main')stopRecording(true)
     mode='send'
     if(historyModal && historyModal.chatId!==id)closeHistory()
+    closeNotareGallery()
   }
   privateChatView=null
   waContactView=null
@@ -1043,6 +1592,7 @@ function openChat(id){
   if(id){
     const target=state?.chats.find(c=>c.id===id)
     if(target){
+      markConversationRead(target)
       if(target.status==='closed'&&filter!=='closed')filter='closed'
       else if(target.status==='open'&&filter==='closed')filter='open'
     }
@@ -1052,6 +1602,7 @@ function openChat(id){
 function navigate(next){
   closeHistory()
   closeArchive()
+  if(next!=='desk')closeNotareGallery()
   quickSearchOpen=false
   dialog.classList.remove('wide','archive-dialog')
   dialog.close()
@@ -1062,7 +1613,7 @@ function navigate(next){
   render()
 }
 function deskPendingCount(st){
-  if(!Array.isArray(st?.chats))return 0
+  if(!isWaReady(st?.wa)||!Array.isArray(st?.chats))return 0
   let count=0
   for(const c of st.chats){
     if(c.status!=='open'||isPrivateToOther(c))continue
@@ -1089,14 +1640,21 @@ function applyToolsRender(mod){
       if(attr)focusKey={type:'attr',attr,val:active.getAttribute(attr)||''}
     }
   }
+  const safeState=isWaReady()?state:{...state,chats:[],allActive:[]}
   mod.render(page,{
-    state,act,openChat,navigate,view,chatId,
+    state:safeState,act,openChat,navigate,view,chatId:isWaReady()?chatId:null,
     openDesk:(nextFilter='open')=>{
       filter=['open','waiting','unanswered','mine','whatsapp','all_active','closed'].includes(nextFilter)?nextFilter:'open'
       navigate('desk')
     },
-    openNew:()=>{click('start').catch(e=>notice(e.message))},
-    openArchive:()=>openArchiveDialog(null)
+    openNew:()=>{
+      if(!isWaReady()){notice('Conecte o WhatsApp para iniciar um novo contato.');return}
+      click('start').catch(e=>notice(e.message))
+    },
+    openArchive:()=>{
+      if(!isWaReady()){notice('Conecte o WhatsApp para consultar o acervo.');return}
+      openArchiveDialog(null)
+    }
   })
   const nextScroller=page.querySelector('.nt-tools')||page
   if(prevScroll&&nextScroller)nextScroller.scrollTop=prevScroll
@@ -1125,8 +1683,11 @@ function render(editing=false){
   if(view==='ranking' && !hasRankingContract(state))view='dashboard'
   if(!(view in tabs))view='dashboard'
   const wa=state.wa
-  $('#connection').className=wa.status
-  $('#connection').textContent={online:'WhatsApp online',offline:'Desconectado',connecting:'Conectando…'}[wa.status]||'Sem conexão'
+  const ready=isWaReady(wa)
+  const connEl=$('#connection')
+  connEl.className=ready?'online':(wa.status==='connecting'||wa.status==='online'?'connecting':'offline')
+  connEl.textContent=ready?'WhatsApp online':(wa.status==='connecting'?'Conectando…':(wa.status==='online'?'Validando sessão…':'Desconectado'))
+  connEl.title=ready?`Conta conectada: ${wa.accountPhone}`:(wa.error||waUnavailableInfo(wa).title)
   const pending=deskPendingCount(state)
   const navHtml=Object.entries(tabs).map(([id,label])=>{
     if(!admin() && ['audit','config'].includes(id))return ''
@@ -1142,15 +1703,21 @@ function render(editing=false){
   if($('#profile').dataset.key!==profHtml){$('#profile').innerHTML=profHtml;$('#profile').dataset.key=profHtml}
   const qHead=$('#queue>.row')
   if(qHead){
+    const startBtn=qHead.querySelector('[data-do="start"]')
+    if(startBtn)startBtn.disabled=!ready
     let eye=qHead.querySelector('[data-do="archive"]')
-    if(hasArchiveContract(state)){
+    if(ready && hasArchiveContract(state)){
       if(!eye){
-        const startBtn=qHead.querySelector('[data-do="start"]')
         const tmp=document.createElement('div')
         tmp.innerHTML=btn('archive',iconSvg('eye'),'','icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"')
         qHead.insertBefore(tmp.firstElementChild,startBtn)
       }
     }else eye?.remove()
+  }
+  const qInp=$('#query')
+  if(qInp){
+    qInp.disabled=!ready
+    if(!ready&&qInp.value)qInp.value=''
   }
   const isTool=view==='dashboard' || view==='ranking'
   $('#desk').hidden=view!=='desk'
@@ -1193,14 +1760,12 @@ function ensureWaSyncBar(){
     bar.className='wa-sync-bar'
     $('#query')?.after(bar)
   }
-  const syncing=!!(state?.wa?.syncing||waStore.syncing)
-  const offline=state?.wa?.status==='offline'
+  const ready=isWaReady()
+  const syncing=ready&&!!(state?.wa?.syncing||waStore.syncing)
   let html=''
   if(syncing){
     const count=Number(state?.wa?.syncedChats||0)
     html=`<div class="wa-sync-inner is-syncing" role="status"><span class="wa-spinner" aria-hidden="true"></span><span>Sincronizando conversas do WhatsApp…${count>0?` (${count})`:''}</span></div>`
-  }else if(offline){
-    html=`<div class="wa-sync-inner is-offline" role="status"><span>WhatsApp desconectado</span>${admin()?btn('goConfigConnect','Conectar','','ghost-sm primary'):''}</div>`
   }
   if(bar.dataset.key!==html){
     bar.innerHTML=html
@@ -1208,13 +1773,91 @@ function ensureWaSyncBar(){
     bar.hidden=!html
   }
 }
+function ensureWaAllBar(){
+  let box=$('#wa-all-bar')
+  if(!isWaReady()||!hasArchiveContract(state)||!waStore.supported){
+    box?.remove()
+    return
+  }
+  if(!box){
+    box=document.createElement('div')
+    box.id='wa-all-bar'
+    box.className='wa-all-bar'
+    $('#queue>.row')?.after(box)
+  }
+  const totalHint=Number(state?.wa?.syncedChats||0)
+  const loadedCount=waStore.contacts.length
+  const pct=waStore.loadingAll&&totalHint>0?Math.min(96,Math.max(8,Math.round((loadedCount/totalHint)*100))):0
+  const meta=waStore.loadingAll
+    ? `<span class="wa-all-meta"><span class="wa-spinner" aria-hidden="true"></span>${loadedCount}${totalHint>loadedCount?'/'+totalHint:''}</span>`
+    : (waStore.loaded&&loadedCount>0?`<span class="wa-all-meta">${loadedCount}${waStore.more?'+':''}</span>`:'')
+  const activeCls=filter==='whatsapp'?' is-active':''
+  const progHtml=waStore.loadingAll
+    ? `<div class="wa-all-progress" role="status" aria-live="polite">
+        <div class="wa-all-progress-head">
+          <span>Carregando conversas… <strong>${loadedCount}</strong>${totalHint>loadedCount?` de ${totalHint}`:''} · pág. ${waStore.pagesLoaded}</span>
+          ${btn('stopLoadAllConversations','Parar','','ghost-sm')}
+        </div>
+        <div class="wa-progress-track${pct?'':' is-indeterminate'}"><span class="wa-progress-fill" style="width:${pct||35}%"></span></div>
+      </div>`
+    : (waStore.loadedAll&&filter==='whatsapp'&&loadedCount>0
+      ? `<div class="wa-all-done" role="status">Todas as ${loadedCount} conversas sincronizadas carregadas</div>`
+      : '')
+  const html=`<button type="button" id="btn-all-conversations" class="wa-all-btn primary${activeCls}" data-do="loadAllConversations" ${pressed(filter==='whatsapp')} ${waStore.loadingAll?'disabled':''} title="Carregar todas as conversas sincronizadas do WhatsApp (Alt+A)">
+      <span class="wa-all-btn-label">${iconSvg('messages',16)}<span>Todas as conversas</span></span>${meta}
+    </button>${progHtml}`
+  if(box.dataset.key!==html){
+    box.innerHTML=html
+    box.dataset.key=html
+  }
+}
+function ensureScopedFilters(itemsForCounts=[]){
+  let box=$('#wa-quick-filters')
+  if(!isWaReady()){
+    box?.remove()
+    return
+  }
+  if(!box){
+    box=document.createElement('div')
+    box.id='wa-quick-filters'
+    box.className='wa-quick-filters'
+    $('#filters')?.after(box)
+  }
+  let unreadCnt=0,favCnt=0,pinCnt=0
+  for(const it of itemsForCounts){
+    if(isUnread(it))unreadCnt++
+    if(isFavorited(it))favCnt++
+    if(isPinned(it))pinCnt++
+  }
+  const pills=[
+    ['all','Todas',0,''],
+    ['unread','Não lidas',unreadCnt,'Alt+U'],
+    ['favorites','Favoritas',favCnt,'Alt+S'],
+    ['pinned','Fixadas',pinCnt,'Alt+P']
+  ]
+  const html=pills.map(([id,label,cnt,hint])=>btn(
+    'scopedFilter',
+    `${label}${id!=='all'&&cnt>0?` <span class="qf-count">${cnt}</span>`:''}`,
+    id,
+    'qf-chip'+(scopedFilter===id?' is-on':''),
+    pressed(scopedFilter===id)+(hint?` title="${esc(label)} (${hint})"`:'')
+  )).join('')
+  if(box.dataset.key!==html){
+    box.innerHTML=html
+    box.dataset.key=html
+  }
+}
 function ensureSubfilters(){
   let box=$('#q-subfilters')
+  if(!isWaReady()){
+    box?.remove()
+    return
+  }
   if(!box){
     box=document.createElement('div')
     box.id='q-subfilters'
     box.className='q-subfilters'
-    $('#filters')?.after(box)
+    ;($('#wa-quick-filters')||$('#filters'))?.after(box)
   }
   if(filter==='whatsapp'){
     box.hidden=true
@@ -1238,21 +1881,97 @@ function ensureSubfilters(){
     box.dataset.key=nextHtml
   }
 }
+function convRowActionsHtml(key,pinned,fav,unread){
+  if(!key)return ''
+  return `<div class="conv-row-actions">
+    <button type="button" class="conv-act-btn${pinned?' is-on':''}" data-do="togglePin" data-id="${esc(key)}" ${pressed(pinned)} aria-label="${pinned?'Desafixar conversa':'Fixar conversa'}" title="${pinned?'Desafixar (P)':'Fixar (P)'}">${iconSvg('pin',13)}</button>
+    <button type="button" class="conv-act-btn${fav?' is-on':''}" data-do="toggleFavorite" data-id="${esc(key)}" ${pressed(fav)} aria-label="${fav?'Remover dos favoritos':'Favoritar conversa'}" title="${fav?'Desfavoritar (F)':'Favoritar (F)'}">${iconSvg(fav?'starFilled':'star',13)}</button>
+    <button type="button" class="conv-act-btn${unread?' is-on':''}" data-do="toggleUnread" data-id="${esc(key)}" ${pressed(unread)} aria-label="${unread?'Marcar como lida':'Marcar como não lida'}" title="${unread?'Marcar como lida (U)':'Marcar como não lida (U)'}">${iconSvg('mailDot',13)}</button>
+  </div>`
+}
+function convTopLineHtml(title,ts,pinned,fav,unread){
+  const inds=(pinned?`<span class="conv-ind ind-pin" title="Fixada" aria-label="Fixada">${iconSvg('pin',12)}</span>`:'')
+    +(fav?`<span class="conv-ind ind-fav" title="Favorita" aria-label="Favorita">${iconSvg('starFilled',12)}</span>`:'')
+    +(unread?'<span class="unread-dot" title="Não lida" aria-label="Não lida"></span>':'')
+  const t=formatListTime(ts)
+  return `<span class="conv-top-line"><strong class="conv-name">${esc(title)}</strong><span class="conv-right">${inds}${t?`<time class="conv-time">${esc(t)}</time>`:''}</span></span>`
+}
 function waContactRowHtml(wc){
   const linked=state?.chats.find(x=>(wc.chatId&&x.id===wc.chatId)||x.phone===wc.phone)||null
   const isSelected=(linked&&linked.id===chatId)||(!linked&&waContactView?.phone===wc.phone)
+  const key=convKeyOf(wc)
+  const pinned=isPinned(wc),fav=isFavorited(wc),unread=isUnread(wc)
   const badge=linked||wc.chatId?'<span class="status-pill on">No sistema</span>':'<span class="tag-pill">WhatsApp</span>'
-  return `<button type="button" class="row wa-contact-row" data-do="openWaContact" data-id="${esc(wc.phone)}" data-name="${esc(wc.name||wc.phone)}" ${pressed(isSelected)}>
-    ${avatarHtml({id:linked?.id||'',name:wc.name,phone:wc.phone})}
-    <span class="summary"><strong>${esc(wc.name||wc.phone)}</strong>
-    <small class="mono">${esc(wc.phone)}${wc.lastAt?' · '+date(wc.lastAt):''}</small>
-    <span class="q-badges">${badge}</span>
-    <small>${esc(wc.preview||'')}</small></span>
-  </button>`
+  return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
+    <button type="button" class="row conv-main wa-contact-row" data-do="openWaContact" data-id="${esc(wc.phone)}" data-name="${esc(wc.name||wc.phone)}" ${pressed(isSelected)}>
+      ${avatarHtml({id:linked?.id||'',name:wc.name,phone:wc.phone})}
+      <span class="summary">${convTopLineHtml(wc.name||wc.phone,wc.lastAt,pinned,fav,unread)}
+      <small class="mono">${esc(wc.phone)}</small>
+      <span class="q-badges">${badge}</span>
+      <small class="conv-preview">${esc(wc.preview||'')}</small></span>
+    </button>
+    ${convRowActionsHtml(key,pinned,fav,unread)}
+  </div>`
+}
+function renderOfflineGateQueue(){
+  const info=waUnavailableInfo(state?.wa)
+  $('#wa-all-bar')?.remove()
+  $('#wa-quick-filters')?.remove()
+  $('#q-subfilters')?.remove()
+  $('#filters').replaceChildren()
+  const adminBtns=admin()
+    ? `<div class="wrap wa-gate-actions">${state?.wa?.status==='offline'?btn('connectAndConfig','Conectar WhatsApp','','primary'):''}${btn('goConfigConnect','Abrir conexão','',state?.wa?.status==='offline'?'':'primary')}</div>`
+    : '<small>Solicite à administração para conectar o WhatsApp em Configurações.</small>'
+  $('#list').innerHTML=`<div class="wa-gate-inline" role="status">
+    <div class="wa-gate-ico" aria-hidden="true">${iconSvg('wifiOff',22)}</div>
+    <strong>${esc(info.title)}</strong>
+    <p>${esc(info.detail)}</p>
+    ${adminBtns}
+  </div>`
+}
+function renderOfflineGateThread(){
+  const info=waUnavailableInfo(state?.wa)
+  const log=$('#history'),foot=$('footer')
+  $('#desk').classList.remove('active')
+  $('header').replaceChildren()
+  renderThreadBanners(null)
+  foot.replaceChildren()
+  delete log.dataset.id
+  const adminActions=admin()
+    ? `<div class="wrap wa-gate-actions">${state?.wa?.status==='offline'?btn('connectAndConfig','Conectar WhatsApp agora','','primary'):''}${btn('goConfigConnect','Ir para Configurações de conexão','',state?.wa?.status==='offline'?'':'primary')}</div>`
+    : '<p class="wa-gate-hint">Assim que a administração restabelecer a conexão do WhatsApp, as conversas e o histórico sincronizado aparecerão automaticamente aqui.</p>'
+  log.innerHTML=`<div class="wa-gate-card" role="region" aria-label="Acesso às conversas bloqueado">
+    <div class="wa-gate-ico wa-gate-ico-lg" aria-hidden="true">${iconSvg('wifiOff',28)}</div>
+    <h2>${esc(info.title)}</h2>
+    <p>${esc(info.detail)}</p>
+    ${adminActions}
+  </div>`
+  updateScrollBottomBtn()
+}
+function filteredWaContacts(qVal){
+  if(!qVal)return waStore.contacts
+  const qNorm=qVal.toLowerCase()
+  const digits=qNorm.replace(/\D/g,'')
+  const byPhone=new Map()
+  for(const wc of waStore.contacts){
+    const linked=state?.chats.find(c=>c.phone===wc.phone)
+    const hay=[wc.name,wc.phone,wc.preview,linked?.protocol,linked?.service,...(linked?.tags||[])].join(' ').toLowerCase()
+    if(hay.includes(qNorm)||(digits&&String(wc.phone||'').replace(/\D/g,'').includes(digits))){
+      byPhone.set(wc.phone,wc)
+    }
+  }
+  for(const wc of waSearchStore.contacts){
+    if(wc?.phone&&!byPhone.has(wc.phone))byPhone.set(wc.phone,wc)
+  }
+  return [...byPhone.values()]
 }
 function queue(){
   ensureWaSyncBar()
-  ensureSubfilters()
+  if(!isWaReady()){
+    renderOfflineGateQueue()
+    return
+  }
+  ensureWaAllBar()
   const qVal=$('#query').value.trim().toLowerCase()
   const groups={open:'Abertas',waiting:'Fila',unanswered:'Sem resposta',mine:'Minhas'}
   if(hasArchiveContract(state))groups.whatsapp='WhatsApp'
@@ -1287,7 +2006,7 @@ function queue(){
     }
     return true
   })
-  const waContactsShown=qVal?waSearchStore.contacts:waStore.contacts
+  const waContactsShown=filteredWaContacts(qVal)
 
   const countFor=id=>{
     if(id==='whatsapp')return waContactsShown.length>0?' '+waContactsShown.length:''
@@ -1296,38 +2015,43 @@ function queue(){
   }
   $('#filters').innerHTML=Object.entries(groups).map(([id,label])=>btn('filter',label+countFor(id),id,'',pressed(filter===id))).join('')
 
+  const currentScopeSource=filter==='whatsapp'?waContactsShown:(filter==='all_active'?activeFiltered:list(filter))
+  ensureScopedFilters(currentScopeSource)
+  ensureSubfilters()
+
   if(filter==='whatsapp'){
-    if(!waContactsShown.length){
-      $('#list').innerHTML=waStore.loading||waSearchStore.loading
-        ? empty('Carregando conversas do WhatsApp…')
+    const scopedWa=sortPinnedFirst(waContactsShown.filter(matchesScopedFilter),(a,b)=>(Number(b.lastAt)||0)-(Number(a.lastAt)||0))
+    if(!scopedWa.length){
+      $('#list').innerHTML=waStore.loading||waStore.loadingAll||waSearchStore.loading
+        ? empty('Carregando conversas sincronizadas do WhatsApp…')
         : waStore.error
           ? empty(esc(waStore.error))
-          : empty(qVal?'Nenhum contato do WhatsApp encontrado.':'Nenhuma conversa sincronizada do WhatsApp ainda.')
+          : empty(scopedFilter!=='all'?'Nenhuma conversa sincronizada corresponde a este filtro.':(qVal?'Nenhum contato do WhatsApp encontrado.':'Nenhuma conversa sincronizada do WhatsApp ainda.'))
     }else{
-      const moreHtml=!qVal&&waStore.more?btn('waMoreContacts',waStore.loading?'Carregando…':'Carregar mais','','wa-more-btn',waStore.loading?'disabled':''):''
-      $('#list').innerHTML=waContactsShown.map(waContactRowHtml).join('')+moreHtml
+      const moreHtml=!qVal&&waStore.more&&!waStore.loadingAll?btn('waMoreContacts',waStore.loading?'Carregando…':'Carregar mais','','wa-more-btn',waStore.loading?'disabled':''):''
+      $('#list').innerHTML=scopedWa.map(waContactRowHtml).join('')+moreHtml
       observeAvatars($('#list'))
     }
     return
   }
 
   if(filter==='all_active'){
-    const sorted=[...activeFiltered]
-    if(qSort==='wait'){
-      sorted.sort((a,b)=>{
+    const scopedActive=activeFiltered.filter(matchesScopedFilter)
+    const sorted=sortPinnedFirst(scopedActive,(a,b)=>{
+      if(qSort==='wait'){
         const dp=priorityRank(a.priority)-priorityRank(b.priority)
         if(dp!==0)return dp
         const wa=a.waitingSince||null,wb=b.waitingSince||null
         if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
         if(wa!==null&&wb===null)return -1
         if(wa===null&&wb!==null)return 1
-        return (b.updatedAt||0)-(a.updatedAt||0)
-      })
-    }else{
-      sorted.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
-    }
+      }
+      return (b.updatedAt||0)-(a.updatedAt||0)
+    })
     $('#list').innerHTML=sorted.map(a=>{
       const isSelected=(a.id===chatId)||(privateChatView?.id===a.id)
+      const key=convKeyOf(a)
+      const pinned=isPinned(a),fav=isFavorited(a),unread=isUnread(a)
       const prio=priorityBadge(a)
       const svc=typeof a.service==='string'&&a.service.trim()?`<span class="svc-pill">${esc(a.service.trim())}</span>`:''
       let statusBadge=''
@@ -1342,50 +2066,56 @@ function queue(){
         waitHtml=`<span class="wait-pill${sev}" data-wait-since="${a.waitingSince}">Aguardando · ${formatWaitDuration(diff)}</span>`
       }
       const badges=statusBadge+prio+waitHtml+svc
-      return `<button type="button" class="row active-item-row${a.privateToOther?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
-        ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,phone:a.phone})}
-        <span class="summary"><strong>${esc(a.name||a.phone)}</strong>
-        <small>${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}${a.updatedAt?' · '+date(a.updatedAt):''}</small>
-        <span class="q-badges">${badges}</span></span>
-      </button>`
-    }).join('')||empty('Nenhum atendimento ativo no momento.')
+      return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
+        <button type="button" class="row conv-main active-item-row${a.privateToOther?' is-private':''}" data-do="openActiveItem" data-id="${esc(a.id)}" ${pressed(isSelected)}>
+          ${avatarHtml({id:a.canOpen||admin()?a.id:'',name:a.name,phone:a.phone})}
+          <span class="summary">${convTopLineHtml(a.name||a.phone,a.updatedAt,pinned,fav,unread)}
+          <small>${esc(sectorLabel(a.sector))}${a.protocol?' · '+esc(a.protocol):''}</small>
+          <span class="q-badges">${badges}</span></span>
+        </button>
+        ${convRowActionsHtml(key,pinned,fav,unread)}
+      </div>`
+    }).join('')||empty(scopedFilter!=='all'?'Nenhum atendimento ativo neste filtro.':'Nenhum atendimento ativo no momento.')
     observeAvatars($('#list'))
     return
   }
 
-  const shown=list(filter)
-  if(qSort==='wait'){
-    shown.sort((a,b)=>{
+  const shown=sortPinnedFirst(list(filter).filter(matchesScopedFilter),(a,b)=>{
+    if(qSort==='wait'){
       const dp=priorityRank(a.priority)-priorityRank(b.priority)
       if(dp!==0)return dp
       const wa=chatWaitingSince(a),wb=chatWaitingSince(b)
       if(wa!==null&&wb!==null&&wa!==wb)return wa-wb
       if(wa!==null&&wb===null)return -1
       if(wa===null&&wb!==null)return 1
-      return (b.updatedAt||0)-(a.updatedAt||0)
-    })
-  }else{
-    shown.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
-  }
+    }
+    return (b.updatedAt||0)-(a.updatedAt||0)
+  })
   const shownPhones=new Set(shown.map(c=>c.phone))
-  const extraWa=qVal&&hasArchiveContract(state)?waSearchStore.contacts.filter(wc=>!shownPhones.has(wc.phone)):[]
+  const extraWa=qVal&&hasArchiveContract(state)?waSearchStore.contacts.filter(wc=>!shownPhones.has(wc.phone)&&matchesScopedFilter(wc)):[]
   const chatsHtml=shown.map(c=>{
     const m=c.messages.at(-1)
+    const key=convKeyOf(c)
+    const pinned=isPinned(c),fav=isFavorited(c),unread=isUnread(c)
+    const isSelected=c.id===chatId
     const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
     const prio=priorityBadge(c)
     const wait=waitBadge(c)
     const pend=pendingBadge(c)
     const badges=prio+wait+pend+svc
     const preview=m?.deletedAt?'Mensagem apagada':m?.direction==='note'?'Nota interna':m?.text||m?.media?.name||c.phone
-    return btn('chat',`${avatarHtml(c)}<span class="summary"><strong>${esc(c.name||c.phone)}</strong>
-      <small>${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))} · ${date(c.updatedAt)}</small>
-      ${badges?`<span class="q-badges">${badges}</span>`:''}
-      <small>${typing(c)||esc(preview)}</small></span>`,c.id,'row',pressed(c.id===chatId))
+    return `<div class="conv-row${pinned?' is-pinned':''}${fav?' is-fav':''}${unread?' is-unread':''}${isSelected?' is-selected':''}" data-conv-key="${esc(key)}">
+      ${btn('chat',`${avatarHtml(c)}<span class="summary">${convTopLineHtml(c.name||c.phone,c.updatedAt,pinned,fav,unread)}
+        <small>${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>
+        ${badges?`<span class="q-badges">${badges}</span>`:''}
+        <small class="conv-preview">${typing(c)||esc(preview)}</small></span>`,c.id,'row conv-main',pressed(isSelected))}
+      ${convRowActionsHtml(key,pinned,fav,unread)}
+    </div>`
   }).join('')
   const waExtraHtml=extraWa.length
     ? `<div class="list-section-head">Contatos do WhatsApp</div>`+extraWa.map(waContactRowHtml).join('')
     : ''
-  $('#list').innerHTML=(chatsHtml+waExtraHtml)||empty('Nenhuma conversa nesta lista.')
+  $('#list').innerHTML=(chatsHtml+waExtraHtml)||empty(scopedFilter!=='all'?'Nenhuma conversa corresponde a este filtro.':'Nenhuma conversa nesta lista.')
   observeAvatars($('#list'))
 }
 function typing(c){return state.wa.typing?.includes(c.phone)?'<span class="typing">Digitando…</span>':''}
@@ -1596,7 +2326,7 @@ function renderImportedBubbleHtml(m,contactLike,phone,recoveringId,q='',grouped=
     ? `<div class="media-actions">${btn('inlineRecoverMedia',recoveringId===m.id?'Recuperando…':'Tentar recuperar mídia',m.id,'ghost-sm',`data-phone="${esc(phone)}"`+(recoveringId===m.id?' disabled':''))}</div>`
     : ''
   const unsignedTag=m.unsigned&&m.direction==='out'?'<span class="unsigned-pill" title="Enviada sem assinatura">Sem assinatura</span>':''
-  return `<div class="${cls}" role="article" data-wa-msg-id="${esc(m.id||'')}">
+  return `<div class="${cls}" role="article" data-wa-msg-id="${esc(m.id||'')}" data-ext-id="${esc(m.external||'')}">
     <div class="msg-head"><strong>${esc(from)}</strong>${copyBtn?`<span class="msg-head-actions">${copyBtn}</span>`:''}</div>
     ${bodyHtml}${recoverHtml}
     <small class="msg-foot" title="${m.at?esc(date(m.at)):''}"><span>${m.at?formatTimeOnly(m.at):'—'} · WhatsApp</span>${unsignedTag}${messageMarkers(m)}</small>
@@ -1633,17 +2363,31 @@ function renderPrivateView(item){
   updateScrollBottomBtn()
 }
 function renderWaContactThread(opts={}){
+  if(!isWaReady()){renderOfflineGateThread();return}
   const wv=waContactView
   const log=$('#history'),foot=$('footer')
   ensureThreadOverlays()
   $('#desk').classList.add('active')
-  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa" '+pressed(threadSearchOpen))
+  const key=convKeyOf(wv)
+  const pinned=isPinned(wv),fav=isFavorited(wv),unread=isUnread(wv)
+  const mediaCnt=countGalleryItems(null,wv)
+  const pinBtn=btn('togglePin',iconSvg('pin',16),key,'icon-btn head-ico-btn'+(pinned?' is-on':''),`${pressed(pinned)} aria-label="${pinned?'Desafixar conversa':'Fixar conversa'}" title="${pinned?'Desafixar':'Fixar'}"`)
+  const favBtn=btn('toggleFavorite',iconSvg(fav?'starFilled':'star',16),key,'icon-btn head-ico-btn'+(fav?' is-on':''),`${pressed(fav)} aria-label="${fav?'Remover dos favoritos':'Favoritar conversa'}" title="${fav?'Desfavoritar':'Favoritar'}"`)
+  const galleryBtn=btn('openGallery',`${iconSvg('images',16)}${mediaCnt>0?`<span class="btn-badge">${mediaCnt>99?'99+':mediaCnt}</span>`:''}`,'','icon-btn head-ico-btn','aria-label="Galeria de mídias, documentos e links" title="Mídias, documentos e links (Alt+G)"')
+  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa (Alt+F)" '+pressed(threadSearchOpen))
   const pullBtn=btn('waThreadRequest',wv.requesting?'Solicitando…':'Solicitar histórico',wv.phone,'ghost-sm',wv.requesting?'disabled':'')
   const openBtn=btn('openWhatsappQueue','Abrir na fila de atendimento',wv.phone,'primary ghost-sm',`data-name="${esc(wv.name||wv.phone)}"`)
+  const waMoreItems=[
+    `<button type="button" data-do="headerMenuCmd" data-cmd="openGallery" data-id="" role="menuitem">Mídias, documentos e links${mediaCnt>0?` (${mediaCnt})`:''}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="togglePin" data-id="${esc(key)}" role="menuitem">${pinned?'Desafixar conversa':'Fixar conversa'}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="toggleFavorite" data-id="${esc(key)}" role="menuitem">${fav?'Remover dos favoritos':'Favoritar conversa'}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="toggleUnread" data-id="${esc(key)}" role="menuitem">${unread?'Marcar como lida':'Marcar como não lida'}</button>`
+  ].join('')
+  const waMoreMenu=`<details class="header-more"><summary class="icon-btn" aria-label="Mais ações da conversa" title="Mais ações">${iconSvg('moreVert',18)}</summary><div class="header-more-list" role="menu">${waMoreItems}</div></details>`
   $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
     ${avatarHtml({id:'',name:wv.name,phone:wv.phone})}
     <div class="summary"><strong>${esc(wv.name||wv.phone)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(wv.phone)}" title="Copiar telefone">${esc(wv.phone)}</button> · Conversa do WhatsApp</small></div>
-    ${searchBtn}</div>
+    <div class="header-quick-tools">${pinBtn}${favBtn}${galleryBtn}${searchBtn}${waMoreMenu}</div></div>
     <div class="wrap header-actions">${openBtn}${pullBtn}${btn('waThreadReload',iconSvg('refresh',14),wv.phone,'ghost-sm icon-btn','aria-label="Recarregar mensagens" title="Recarregar mensagens"'+(wv.loading?' disabled':''))}</div>`
   renderThreadBanners(null,true)
   const prevHeight=log.scrollHeight,prevTop=log.scrollTop
@@ -1680,7 +2424,7 @@ function renderWaContactThread(opts={}){
   else if(bottom&&!activeSearch)log.scrollTop=log.scrollHeight
   updateScrollBottomBtn()
 
-  if(state.wa.status!=='online'){
+  if(!isWaReady()){
     foot.innerHTML='<small>WhatsApp desconectado. Conecte o aparelho em Configurações para enviar mensagens.</small>'
   }else if(!admin()){
     foot.innerHTML=`<div class="row"><small>Abra este contato na fila para assumir e responder pelo atendimento.</small>${openBtn}</div>`
@@ -1716,8 +2460,12 @@ function renderWaContactThread(opts={}){
   }
 }
 function thread(opts={}){
-  const c=chat(),log=$('#history'),foot=$('footer')
   ensureThreadOverlays()
+  if(!isWaReady()){
+    renderOfflineGateThread()
+    return
+  }
+  const c=chat(),log=$('#history'),foot=$('footer')
   if(!c&&privateChatView){renderPrivateView(privateChatView);return}
   if(!c&&waContactView){renderWaContactThread(opts);return}
   $('#desk').classList.toggle('active',!!c)
@@ -1725,17 +2473,23 @@ function thread(opts={}){
     $('header').replaceChildren()
     renderThreadBanners(null)
     foot.replaceChildren()
-    log.innerHTML=empty('Selecione uma conversa para começar.')
+    log.innerHTML=empty('Selecione uma conversa para começar. Use Alt+↑/↓ para navegar pela lista.')
     delete log.dataset.id
     updateScrollBottomBtn()
     return
   }
   const changed=log.dataset.id!==c.id
   const writable=editable(c)
+  const key=convKeyOf(c)
+  const pinned=isPinned(c),fav=isFavorited(c),unread=isUnread(c)
+  const mediaCnt=countGalleryItems(c)
   const svc=typeof c.service==='string'&&c.service.trim()?`<span class="svc-pill">${esc(c.service.trim())}</span>`:''
   const pend=pendingBadge(c)
   const proto=typeof c.protocol==='string'&&c.protocol.trim()?`<button type="button" class="proto-chip" data-do="copyProtocol" data-id="${esc(c.id)}" title="Copiar protocolo de atendimento" aria-label="Copiar protocolo de atendimento ${esc(c.protocol.trim())}"><span>Protocolo de atendimento: ${esc(c.protocol.trim())}</span>${iconSvg('copy')}</button>`:''
-  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa" '+pressed(threadSearchOpen))
+  const pinBtn=btn('togglePin',iconSvg('pin',16),key,'icon-btn head-ico-btn'+(pinned?' is-on':''),`${pressed(pinned)} aria-label="${pinned?'Desafixar conversa':'Fixar conversa'}" title="${pinned?'Desafixar':'Fixar'}"`)
+  const favBtn=btn('toggleFavorite',iconSvg(fav?'starFilled':'star',16),key,'icon-btn head-ico-btn'+(fav?' is-on':''),`${pressed(fav)} aria-label="${fav?'Remover dos favoritos':'Favoritar conversa'}" title="${fav?'Desfavoritar':'Favoritar'}"`)
+  const galleryBtn=btn('openGallery',`${iconSvg('images',16)}${mediaCnt>0?`<span class="btn-badge">${mediaCnt>99?'99+':mediaCnt}</span>`:''}`,'','icon-btn head-ico-btn','aria-label="Galeria de mídias, documentos e links" title="Mídias, documentos e links (Alt+G)"')
+  const searchBtn=btn('toggleThreadSearch',iconSvg('search'),'','icon-btn','aria-label="Buscar nesta conversa" title="Buscar nesta conversa (Alt+F)" '+pressed(threadSearchOpen))
   const histBtn=hasHistoryContract(c)?btn('history','Histórico',c.id)+btn('archive',iconSvg('eye'),c.id,'icon-btn','aria-label="Acervo do WhatsApp" title="Acervo do WhatsApp"'):''
   const claimLabel=c.transferPending?(c.pendingOwnerId===state.me.id?'Aceitar transferência':'Assumir da fila'):'Assumir'
   const prio=['normal','legal','urgent'].includes(c.priority)?c.priority:'normal'
@@ -1746,6 +2500,10 @@ function thread(opts={}){
   const declineBtn=canDeclineTransfer(c)?btn('declineTransfer','Recusar',c.id):''
   const releaseBtn=writable&&c.ownerId?btn('release','Devolver à fila',c.id):''
   const moreItems=[
+    `<button type="button" data-do="headerMenuCmd" data-cmd="openGallery" data-id="" role="menuitem">Mídias, documentos e links${mediaCnt>0?` (${mediaCnt})`:''}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="togglePin" data-id="${esc(key)}" role="menuitem">${pinned?'Desafixar conversa':'Fixar conversa'}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="toggleFavorite" data-id="${esc(key)}" role="menuitem">${fav?'Remover dos favoritos':'Favoritar conversa'}</button>`,
+    `<button type="button" data-do="headerMenuCmd" data-cmd="toggleUnread" data-id="${esc(key)}" role="menuitem">${unread?'Marcar como lida':'Marcar como não lida'}</button>`,
     writable?`<button type="button" data-do="headerMenuCmd" data-cmd="transfer" data-id="${esc(c.id)}" role="menuitem">Transferir</button>`:'',
     releaseBtn?`<button type="button" data-do="headerMenuCmd" data-cmd="release" data-id="${esc(c.id)}" role="menuitem">Devolver à fila</button>`:'',
     writable?`<button type="button" data-do="headerMenuCmd" data-cmd="close" data-id="${esc(c.id)}" class="danger" role="menuitem">Encerrar atendimento</button>`:'',
@@ -1758,7 +2516,7 @@ function thread(opts={}){
   $('header').innerHTML=`<div class="row header-top"><button id="back" data-do="back" aria-label="Voltar à fila">${iconSvg('back')}</button>
     ${avatarHtml(c)}
     <div class="summary"><strong>${esc(c.name)}</strong><small><button type="button" class="phone-copy-btn" data-do="copyPhone" data-id="${esc(c.phone)}" title="Copiar telefone">${esc(c.phone)}</button> · ${esc(sectorLabel(c.sector))} · ${esc(user(c.ownerId))}</small>${typing(c)}</div>
-    ${searchBtn}${moreMenu}</div><div class="wrap header-actions">
+    <div class="header-quick-tools">${pinBtn}${favBtn}${galleryBtn}${searchBtn}${moreMenu}</div></div><div class="wrap header-actions">
     ${c.status==='closed'?btn('reopen','Reabrir'):(canClaim(c)?btn('claim',claimLabel,'','primary'):'')+declineBtn+(writable?btn('transfer','Transferir')+releaseBtn+btn('close','Encerrar'):'')}
     ${prioHtml}${histBtn}${btn('edit','Ficha')}${pend}${proto}${svc}
     ${c.tags.map(t=>'<small>#'+esc(t)+'</small>').join('')}</div>`
@@ -1870,7 +2628,7 @@ function thread(opts={}){
     const html=`<div class="msg-head"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${headActions}</div>${bodyHtml}<small class="msg-foot" title="${esc(date(m.at))}"><span>${formatTimeOnly(m.at)}</span>${rcpt}${unsignedTag}${messageMarkers(m)}${resendHtml}</small>`
     const menuUp=i>=Math.max(1,c.messages.length-2)?' menu-up':''
     const cls='bubble '+m.direction+(isAuto?' auto':'')+(m.deletedAt?' deleted':'')+(grouped?' grouped':'')+menuUp
-    desiredNodes.push({type:'msg',id:m.id||'',cls,html})
+    desiredNodes.push({type:'msg',id:m.id||'',external:m.external||'',cls,html})
     prevDay=dKey||prevDay;prevDir=m.direction;prevAuthor=from;prevAt=Number(m.at)||0
   })
 
@@ -1889,11 +2647,13 @@ function thread(opts={}){
         node.className='date-divider'
         node.setAttribute('role','separator')
         delete node.dataset.msgId
+        delete node.dataset.extId
         node.innerHTML=dHtml
         node.contentKey=dHtml
       }
     }else{
       node.dataset.msgId=item.id
+      node.dataset.extId=item.external
       const keepFlash=node.classList.contains('quote-flash')?' quote-flash':''
       const targetCls=item.cls+keepFlash
       if(node.contentKey!==item.html||node.className!==targetCls){
@@ -2167,9 +2927,11 @@ function renderHistoryMessage(m,contactLike,phone,recoveringId,q=''){
   return `<article class="${cls}"><strong>${m.direction==='note'?'Nota interna · ':''}${esc(from)}</strong>${bodyHtml}${recoverHtml}<small>${m.at?date(m.at):'—'}${originTag}${m.status&&receipts[m.status]?' · '+receipts[m.status]:''}${messageMarkers(m)}</small></article>`
 }
 function openHistoryDialog(c){
+  if(!isWaReady()){notice('Conecte o WhatsApp para consultar o histórico.');return}
   if(!c||!hasHistoryContract(c))return
   if(!dialog.open)returnFocus=document.activeElement
   closeArchive()
+  closeNotareGallery()
   const tok=++historyToken
   historyModal={chatId:c.id,token:tok,batchToken:0,remote:[],nextBefore:null,loading:true,requesting:false,loaded:false,error:'',status:'',recoveringId:null,lastHtml:''}
   dialog.classList.remove('archive-dialog')
@@ -2177,7 +2939,7 @@ function openHistoryDialog(c){
   dialog.setAttribute('aria-describedby','history-disclaimer')
   dialog.innerHTML=`<section class="history-panel" aria-labelledby="title">
     <div class="row"><h2 id="title">Histórico · ${esc(c.name||c.phone)}</h2>${btn('archive',`${iconSvg('eye')} Acervo`,c.id,'ghost-sm')}${btn('cancel','Fechar')}</div>
-    <p id="history-disclaimer" class="callout warn">Exibe apenas o histórico disponibilizado pelo WhatsApp para este contato, além dos registros do sistema. Mensagens muito antigas, apagadas ou não sincronizadas podem não estar disponíveis.</p>
+    <p id="history-disclaimer" class="callout warn">Exibe apenas o histórico real sincronizado pelo WhatsApp na sessão ativa para este contato, sem preenchimento local. Mensagens antigas ou apagadas podem não estar disponíveis.</p>
     <div class="wrap">
       ${btn('historyRequest','Solicitar ao WhatsApp',c.id,'primary')}
       ${btn('historyReload','Recarregar histórico',c.id)}
@@ -2191,31 +2953,32 @@ function openHistoryDialog(c){
   void loadHistoryBatch(false)
 }
 async function loadHistoryBatch(older){
-  if(!historyModal)return
+  if(!historyModal||!isWaReady())return
   const {chatId:targetId,token:tok}=historyModal
   const bTok=++historyModal.batchToken
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   const before=older?historyModal.nextBefore:''
   if(older && !before)return
   historyModal.loading=true
   historyModal.error=''
   renderHistoryBody('keep')
   try{
-    const data=await fetchHistoryPage({chatId:targetId,before})
-    if(!historyModal||historyModal.token!==tok||historyModal.batchToken!==bTok||historyModal.chatId!==targetId||!state)return
+    const data=await fetchHistoryPage({chatId:targetId,before,signal})
+    if(!historyModal||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||historyModal.token!==tok||historyModal.batchToken!==bTok||historyModal.chatId!==targetId||!state)return
     historyModal.remote=older?[...historyModal.remote,...data.messages]:data.messages
     historyModal.nextBefore=data.nextBefore
     historyModal.loaded=true
     historyModal.loading=false
     renderHistoryBody(older?'preserve-top':'bottom')
   }catch(e){
-    if(!historyModal||historyModal.token!==tok||historyModal.batchToken!==bTok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||!historyModal||historyModal.token!==tok||historyModal.batchToken!==bTok)return
     historyModal.loading=false
     historyModal.error=e.message||'Não foi possível carregar o histórico'
     renderHistoryBody('keep')
   }
 }
 function renderHistoryBody(scrollMode='keep'){
-  if(!historyModal||!state||!dialog.open)return
+  if(!historyModal||!state||!isWaReady()||!dialog.open)return
   const c=state.chats.find(x=>x.id===historyModal.chatId)
   if(!c){closeHistory();dialog.close();return}
   const scroll=$('#history-scroll')
@@ -2238,15 +3001,15 @@ function renderHistoryBody(scrollMode='keep'){
         ${btn('copyValue','Copiar',p.protocol,'ghost-sm')}
       </div>`).join('')}</div>`
     : '<small>Nenhum protocolo registrado ainda.</small>'
-  const merged=mergeHistory(c.messages,historyModal.remote)
+  const merged=mergeHistory([],historyModal.remote,{excludeNotes:true})
   const moreHtml=historyModal.nextBefore
     ? `<div class="row">${btn('historyMore',historyModal.loading?'Carregando…':'Carregar anteriores',c.id,'',historyModal.loading?'disabled':'')}</div>`
     : (historyModal.loaded&&!historyModal.error?'<small>Fim das mensagens atualmente disponibilizadas pelo WhatsApp.</small>':'')
   const itemsHtml=merged.map(m=>renderHistoryMessage(m,c,c.phone,historyModal.recoveringId)).join('')
-    ||(historyModal.loading?'<small>Carregando mensagens…</small>':historyModal.error?'<small>Não foi possível obter mensagens do WhatsApp no momento.</small>':'<small>Nenhuma mensagem disponível.</small>')
+    ||(historyModal.loading?'<small>Carregando mensagens…</small>':historyModal.error?'<small>Não foi possível obter mensagens do WhatsApp no momento.</small>':'<small>Nenhuma mensagem sincronizada disponível no WhatsApp para este contato.</small>')
   const nextHtml=`<div class="stack">
     <div><h3>Protocolos de atendimento</h3>${protoHtml}</div>
-    <div class="stack"><h3>Histórico unificado de mensagens</h3>${moreHtml}<div class="history-log" role="log" aria-label="Histórico unificado">${itemsHtml}</div></div>
+    <div class="stack"><h3>Histórico real sincronizado do WhatsApp</h3>${moreHtml}<div class="history-log" role="log" aria-label="Histórico real do WhatsApp">${itemsHtml}</div></div>
   </div>`
   if(historyModal.lastHtml!==nextHtml){
     historyModal.lastHtml=nextHtml
@@ -2272,9 +3035,11 @@ function matchesArchiveType(m,type){
 }
 function openArchiveDialog(initialChat=null){
   if(!state)return
+  if(!isWaReady()){notice('Conecte o WhatsApp para abrir o acervo.');return}
   if(!dialog.open)returnFocus=document.activeElement
   closeHistory()
   closeArchive()
+  closeNotareGallery()
   const tok=++archiveToken
   const selected=initialChat?{phone:initialChat.phone,name:initialChat.name||initialChat.phone,chatId:initialChat.id}:null
   archiveModal={
@@ -2315,17 +3080,18 @@ function openArchiveDialog(initialChat=null){
   if(selected)void loadArchiveMessages(false,'bottom')
 }
 async function loadArchiveContacts(more){
-  if(!archiveModal)return
+  if(!archiveModal||!isWaReady())return
   const tok=archiveModal.token
   const cTok=++archiveContactToken
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   const q=archiveModal.contactQuery.trim()
   const offset=more?archiveModal.contacts.length:0
   archiveModal.loadingContacts=true
   archiveModal.contactsError=''
   renderArchiveContacts()
   try{
-    const data=await fetchArchiveContacts(q,offset)
-    if(!archiveModal||archiveModal.token!==tok||cTok!==archiveContactToken||!state)return
+    const data=await fetchArchiveContacts(q,offset,signal)
+    if(!archiveModal||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||archiveModal.token!==tok||cTok!==archiveContactToken||!state)return
     if(more){
       const seen=new Set(archiveModal.contacts.map(x=>x.phone))
       archiveModal.contacts=[...archiveModal.contacts,...data.contacts.filter(x=>!seen.has(x.phone))]
@@ -2335,7 +3101,7 @@ async function loadArchiveContacts(more){
     archiveModal.loadingContacts=false
     renderArchiveContacts()
   }catch(e){
-    if(!archiveModal||archiveModal.token!==tok||cTok!==archiveContactToken)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||!archiveModal||archiveModal.token!==tok||cTok!==archiveContactToken)return
     archiveModal.loadingContacts=false
     archiveModal.contactsError=e.message||'Não foi possível carregar contatos do acervo'
     renderArchiveContacts()
@@ -2368,9 +3134,10 @@ function renderArchiveContacts(){
   observeAvatars(list)
 }
 async function loadArchiveMessages(older,scrollMode=older?'preserve-top':'bottom'){
-  if(!archiveModal?.selected)return
+  if(!archiveModal?.selected||!isWaReady())return
   const tok=archiveModal.token
   const mTok=++archiveMsgToken
+  const epoch=waSessionEpoch,key=activeWaKey,signal=waAbortController.signal
   archiveModal.msgToken=mTok
   const phone=archiveModal.selected.phone
   const q=archiveModal.msgQuery.trim()
@@ -2380,8 +3147,8 @@ async function loadArchiveMessages(older,scrollMode=older?'preserve-top':'bottom
   archiveModal.msgsError=''
   renderArchiveDetail('keep')
   try{
-    const data=await fetchHistoryPage({phone,before,q})
-    if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok||archiveModal.selected?.phone!==phone||!state)return
+    const data=await fetchHistoryPage({phone,before,q,signal})
+    if(!archiveModal||waSessionEpoch!==epoch||activeWaKey!==key||!isWaReady()||archiveModal.token!==tok||archiveModal.msgToken!==mTok||archiveModal.selected?.phone!==phone||!state)return
     const clean=data.messages.filter(m=>m.direction!=='note')
     archiveModal.remote=older?[...archiveModal.remote,...clean]:clean
     archiveModal.nextBefore=data.nextBefore
@@ -2389,7 +3156,7 @@ async function loadArchiveMessages(older,scrollMode=older?'preserve-top':'bottom
     archiveModal.loadingMsgs=false
     renderArchiveDetail(scrollMode)
   }catch(e){
-    if(!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok)return
+    if(isAbortError(e)||waSessionEpoch!==epoch||!archiveModal||archiveModal.token!==tok||archiveModal.msgToken!==mTok)return
     archiveModal.loadingMsgs=false
     archiveModal.msgsError=e.message||'Não foi possível carregar as mensagens do acervo'
     renderArchiveDetail('keep')
@@ -2400,7 +3167,7 @@ function renderArchiveFooter(sel,linkedChat){
   if(!foot)return
   if(!sel){foot.replaceChildren();delete foot.dataset.phone;return}
   let blockMsg=''
-  if(state.wa.status!=='online')blockMsg='WhatsApp desconectado. Conecte o aparelho em Configurações para enviar mensagens.'
+  if(!isWaReady())blockMsg='WhatsApp desconectado. Conecte o aparelho em Configurações para enviar mensagens.'
   else if(linkedChat){
     if(linkedChat.status==='open'&&linkedChat.transferPending&&linkedChat.pendingOwnerId&&linkedChat.pendingOwnerId!==state.me.id)
       blockMsg='Transferência aguardando aceite de '+user(linkedChat.pendingOwnerId)+'.'
@@ -2514,8 +3281,7 @@ function renderArchiveDetail(scrollMode='keep'){
   }
   const prevHeight=body.scrollHeight,prevTop=body.scrollTop
   const nearBottom=prevHeight-body.clientHeight-prevTop<65
-  const baseChatMsgs=!archiveModal.msgQuery.trim()&&linkedChat?linkedChat.messages:[]
-  const merged=mergeHistory(baseChatMsgs,archiveModal.remote,{excludeNotes:true})
+  const merged=mergeHistory([],archiveModal.remote,{excludeNotes:true})
   const filtered=merged.filter(m=>matchesArchiveType(m,archiveModal.typeFilter))
   const moreHtml=archiveModal.nextBefore
     ? `<div class="row">${btn('archiveMoreMsgs',archiveModal.loadingMsgs?'Carregando…':'Carregar anteriores',sel.phone,'ghost-sm',archiveModal.loadingMsgs?'disabled':'')}</div>`
@@ -2684,7 +3450,11 @@ function management(){
         flowForm.onchange=updateFlowPreview
       }
     }
+    const waMeta=isWaReady(wa)
+      ? `<div class="meta-row"><small>Sessão ativa identificada</small><div class="wrap"><span class="status-pill on">Online</span><strong class="mono">${esc(wa.accountPhone)}</strong><small class="mono">Sessão ${esc(String(wa.sessionId).slice(0,8))}…</small></div></div>`
+      : ''
     $('#channel').innerHTML=`<h2>WhatsApp</h2><p>${esc(wa.error||$('#connection').textContent)}</p>
+      ${waMeta}
       ${wa.qr?.startsWith('data:image/png')?'<img id="qr" src="'+esc(wa.qr)+'" alt="QR de vínculo do WhatsApp">':''}
       <p>No celular, abra Aparelhos conectados e escolha Conectar aparelho. Não compartilhe o QR.</p>
       <small>Conexão não oficial via Baileys. Há risco de desconexão ou bloqueio.</small>
@@ -2783,33 +3553,51 @@ function management(){
     ].filter(Boolean).join(' · ')
     return `<div class="entry row team-entry">${userAvatarHtml(u)}<div class="team-meta"><div class="team-name-line"><strong>${esc(u.name)}</strong>${u.jobTitle?`<span> · ${esc(u.jobTitle)}</span>`:''} ${sectorPills} <span class="avail-pill ${pm.cls}">${pm.dot} ${pm.label}</span></div><small>${esc(meta)}</small></div>${admin()?btn('user','Editar',u.id):''}</div>`
   }).join('')
-  if(view==='audit')page.innerHTML=pageHead(tabs.audit)+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
+  if(view==='audit')page.innerHTML=pageHead(tabs.audit)+(state.audit.map(a=>`<div class="entry row"><div>${esc(formatAuditAction(a.action))} · ${esc(a.userId?user(a.userId):'Sistema')}<small>${date(a.at)}</small></div>${a.chatId&&isWaReady()?btn('chat','Ver conversa',a.chatId):''}</div>`).join('')||empty('Nenhum registro de auditoria ainda.'))
 }
 function openQuickSearch(){
   if(!state)return
   if(!dialog.open)returnFocus=document.activeElement
   closeHistory()
   closeArchive()
+  closeNotareGallery()
   quickSearchOpen=true
   dialog.classList.remove('wide','archive-dialog')
   dialog.removeAttribute('aria-describedby')
+  const ready=isWaReady()
   dialog.innerHTML=`<div class="stack"><div class="row"><h2 id="title">Ir para… (Ctrl+K)</h2>${btn('cancel','Fechar')}</div>
-    <input type="search" id="quick-k-input" placeholder="Conversa, telefone, protocolo ou tela…" aria-label="Busca rápida">
+    <input type="search" id="quick-k-input" placeholder="${ready?'Conversa, telefone, protocolo ou tela…':'Ir para tela… (WhatsApp desconectado)'}" aria-label="Busca rápida">
+    ${ready?'':'<small>WhatsApp desconectado: conversas ocultas até a conexão ficar online.</small>'}
     <div id="quick-k-list" class="k-list"></div></div>`
   if(!dialog.open)dialog.showModal()
   const inp=$('#quick-k-input'), box=$('#quick-k-list')
+  let kIdx=0
+  const syncSelected=()=>{
+    const btns=[...box.querySelectorAll('button')]
+    if(!btns.length){kIdx=0;return}
+    kIdx=((kIdx%btns.length)+btns.length)%btns.length
+    btns.forEach((b,i)=>b.setAttribute('aria-selected',String(i===kIdx)))
+    btns[kIdx]?.scrollIntoView({block:'nearest'})
+  }
   const draw=()=>{
+    kIdx=0
     const q=inp.value.trim().toLowerCase()
     const navItems=Object.entries(tabs).filter(([k])=>(admin()||!['audit','config'].includes(k))&&(k!=='ranking'||hasRankingContract(state)))
       .filter(([,label])=>!q||label.toLowerCase().includes(q))
       .map(([k,label])=>`<button type="button" data-do="view" data-id="${esc(k)}"><span>${esc(label)}</span><small>Tela</small></button>`)
-    const chatItems=state.chats.filter(c=>!q||[c.name,c.phone,c.protocol,c.cpf,...c.tags].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,12)
-      .map(c=>`<button type="button" data-do="chat" data-id="${esc(c.id)}"><span>${esc(c.name||c.phone)}</span><small class="mono">${esc(c.protocol||c.phone)}</small></button>`)
+    const chatItems=isWaReady()
+      ? state.chats.filter(c=>!q||[c.name,c.phone,c.protocol,c.cpf,...c.tags].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,12)
+        .map(c=>`<button type="button" data-do="chat" data-id="${esc(c.id)}"><span>${esc(c.name||c.phone)}</span><small class="mono">${esc(c.protocol||c.phone)}</small></button>`)
+      : []
     box.innerHTML=[...chatItems,...navItems].join('')||'<small>Nenhum resultado.</small>'
+    syncSelected()
   }
   inp.oninput=draw
   inp.onkeydown=e=>{
-    if(e.key==='Enter'){e.preventDefault();box.querySelector('button')?.click()}
+    const btns=[...box.querySelectorAll('button')]
+    if(e.key==='ArrowDown'){e.preventDefault();if(btns.length){kIdx++;syncSelected()}return}
+    if(e.key==='ArrowUp'){e.preventDefault();if(btns.length){kIdx--;syncSelected()}return}
+    if(e.key==='Enter'){e.preventDefault();(btns[kIdx]||btns[0])?.click()}
   }
   draw()
   inp.focus()
@@ -2827,14 +3615,43 @@ async function click(cmd,id,btnEl){
       waContactView=null
       return openChat(null)
     case 'filter':
+      if(!isWaReady())return
       filter=id
-      if(id==='whatsapp'&&!waStore.loaded&&waStore.supported)void loadWaContacts(false)
+      if(id==='whatsapp'&&!waStore.loaded&&!waStore.loadingAll&&waStore.supported)void loadWaContacts(false)
       return queue()
+    case 'scopedFilter':
+      if(!isWaReady())return
+      scopedFilter=id==='all'||scopedFilter===id?'all':id
+      return queue()
+    case 'loadAllConversations':{
+      if(!isWaReady()){notice('Conecte o WhatsApp para carregar todas as conversas.');return}
+      filter='whatsapp'
+      const qInp=$('#query')
+      if(qInp&&qInp.value){
+        qInp.value=''
+        results=null
+        waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+      }
+      return loadAllWaContacts()
+    }
+    case 'stopLoadAllConversations':return stopLoadAllWaContacts()
+    case 'toggleFavorite':return toggleFavorite(id||convKeyOf(c||waContactView))
+    case 'togglePin':return togglePin(id||convKeyOf(c||waContactView))
+    case 'toggleUnread':return toggleUnread(id||convKeyOf(c||waContactView))
+    case 'openGallery':return openNotareGallery()
     case 'goConfigConnect':return navigate('config')
+    case 'connectAndConfig':
+      navigate('config')
+      if(admin()&&state?.wa?.status==='offline'){
+        await act({action:'connect'})
+      }
+      return
     case 'openActiveItem':{
+      if(!isWaReady()){notice('Conecte o WhatsApp para abrir conversas.');return}
       const item=allActiveSource().find(x=>x.id===id)
       if(!item)return
       if((item.canOpen||admin())&&state.chats.some(x=>x.id===item.id))return openChat(item.id)
+      closeNotareGallery()
       chatId=null
       waContactView=null
       privateChatView=item
@@ -2844,6 +3661,7 @@ async function click(cmd,id,btnEl){
     case 'openWaContact':return openWaContact(id,btnEl?.dataset.name||'')
     case 'waMoreContacts':return loadWaContacts(true)
     case 'openWhatsappQueue':{
+      if(!isWaReady()){notice('Conecte o WhatsApp para abrir na fila.');return}
       const phone=id||waContactView?.phone
       if(!phone)return
       const name=btnEl?.dataset.name||waContactView?.name||''
@@ -3329,10 +4147,7 @@ async function click(cmd,id,btnEl){
       return renderComposerBars()
     case 'jumpMsg':{
       if(!id){notice('Mensagem original não está nesta conversa.');return}
-      const target=$('#history')?.querySelector(`article[data-msg-id="${CSS.escape(id)}"]`)
-      if(!target){notice('Mensagem citada não encontrada nesta conversa.');return}
-      target.scrollIntoView({behavior:'smooth',block:'center'})
-      flashBubble(target)
+      jumpToThreadMessage(id)
       return
     }
     case 'toggleSlash':{
@@ -3412,7 +4227,9 @@ async function click(cmd,id,btnEl){
       notice('Prioridade: '+PRIORITY_LABELS[next])
       return
     }
-    case 'start':return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
+    case 'start':
+      if(!isWaReady()){notice('Conecte o WhatsApp para iniciar um novo contato.');return}
+      return modal(cmd,'Novo contato',field('Telefone com DDI e DDD','phone','','tel','required placeholder="55…"')+field('Nome','name','','text','maxlength="120"'),'','Iniciar conversa')
     case 'transfer':
       if(!c)return
       modal(cmd,'Transferir',
@@ -3524,10 +4341,10 @@ $('#history')?.addEventListener('scroll',updateScrollBottomBtn,{passive:true})
 const threadEl=$('#thread')
 if(threadEl){
   const canAcceptDrop=()=>{
-    if(!state)return false
+    if(!state||!isWaReady())return false
     const c=chat()
     if(c&&editable(c)&&mode==='send')return true
-    if(waContactView&&admin()&&state.wa.status==='online')return true
+    if(waContactView&&admin())return true
     return false
   }
   threadEl.addEventListener('dragenter',e=>{
@@ -3562,6 +4379,72 @@ if(threadEl){
     notice('Arquivo pronto para envio: '+file.name)
   })
 }
+function listConversationButtons(){
+  return [...($('#list')?.querySelectorAll('button.conv-main')||[])]
+}
+function stepConversationSelection(delta){
+  if(!state||!isWaReady()||view!=='desk')return
+  const items=listConversationButtons()
+  if(!items.length)return
+  const curIdx=items.findIndex(el=>el.getAttribute('aria-pressed')==='true')
+  const nextIdx=curIdx<0?(delta>0?0:items.length-1):(curIdx+delta+items.length)%items.length
+  const target=items[nextIdx]
+  if(!target)return
+  target.scrollIntoView({block:'nearest'})
+  target.click()
+  const updated=listConversationButtons()[nextIdx]
+  updated?.focus({preventScroll:true})
+}
+$('#query')?.addEventListener('keydown',e=>{
+  if(!state||!isWaReady())return
+  if(e.key==='ArrowDown'){
+    const first=listConversationButtons()[0]
+    if(first){e.preventDefault();first.focus()}
+  }else if(e.key==='Escape'&&$('#query').value){
+    e.preventDefault()
+    $('#query').value=''
+    results=null
+    waSearchStore={query:'',contacts:[],loading:false,token:waSearchStore.token+1}
+    queue()
+  }
+})
+$('#list')?.addEventListener('keydown',e=>{
+  if(!state||!isWaReady())return
+  const row=e.target.closest('.conv-row')
+  const btnEl=e.target.closest('button.conv-main')
+  if(!row||!btnEl)return
+  const items=listConversationButtons()
+  const idx=items.indexOf(btnEl)
+  if(idx<0)return
+  if(e.key==='ArrowDown'||(!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==='j')){
+    e.preventDefault()
+    items[Math.min(items.length-1,idx+1)]?.focus()
+    return
+  }
+  if(e.key==='ArrowUp'||(!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==='k')){
+    e.preventDefault()
+    if(idx===0)$('#query')?.focus()
+    else items[idx-1]?.focus()
+    return
+  }
+  if(e.key==='Home'){e.preventDefault();items[0]?.focus();return}
+  if(e.key==='End'){e.preventDefault();items.at(-1)?.focus();return}
+  const key=row.dataset.convKey||''
+  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&key){
+    const low=e.key.toLowerCase()
+    if(low==='f'){e.preventDefault();toggleFavorite(key);listConversationButtons()[Math.min(idx,Math.max(0,listConversationButtons().length-1))]?.focus();return}
+    if(low==='p'){e.preventDefault();togglePin(key);listConversationButtons()[Math.min(idx,Math.max(0,listConversationButtons().length-1))]?.focus();return}
+    if(low==='u'){e.preventDefault();toggleUnread(key);listConversationButtons()[Math.min(idx,Math.max(0,listConversationButtons().length-1))]?.focus();return}
+  }
+  if(e.key==='Enter'){
+    e.preventDefault()
+    btnEl.click()
+    requestAnimationFrame(()=>{
+      const ta=$('#compose textarea')||$('#wa-compose textarea')
+      if(ta&&!ta.disabled)ta.focus()
+    })
+  }
+})
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if($('#lightbox')&&!$('#lightbox').hidden){e.preventDefault();closeLightbox();return}
@@ -3572,11 +4455,38 @@ document.addEventListener('keydown',e=>{
       else if(view==='desk')thread()
       return
     }
+    if(slashOpen){e.preventDefault();slashOpen=false;renderSlashMenu();return}
+    if(threadSearchOpen&&!dialog.open){
+      e.preventDefault()
+      threadSearchOpen=false;threadSearchQuery='';threadMatchIdx=0
+      thread()
+      return
+    }
+    closeNotareGallery()
   }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&state){
     e.preventDefault()
     if(quickSearchOpen&&dialog.open)dialog.close()
     else openQuickSearch()
+    return
+  }
+  if(!state||!isWaReady()||view!=='desk'||dialog.open||($('#lightbox')&&!$('#lightbox').hidden))return
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey){
+    if(e.key==='ArrowDown'){e.preventDefault();stepConversationSelection(1);return}
+    if(e.key==='ArrowUp'){e.preventDefault();stepConversationSelection(-1);return}
+    const low=e.key.toLowerCase()
+    if(low==='a'){e.preventDefault();click('loadAllConversations').catch(err=>notice(err.message));return}
+    if(low==='u'){e.preventDefault();click('scopedFilter','unread');return}
+    if(low==='s'){e.preventDefault();click('scopedFilter','favorites');return}
+    if(low==='p'){e.preventDefault();click('scopedFilter','pinned');return}
+    if(low==='g'&&(chatId||waContactView)){e.preventDefault();openNotareGallery();return}
+    if(low==='f'&&(chatId||waContactView)){e.preventDefault();click('toggleThreadSearch');return}
+  }
+  const tag=document.activeElement?.tagName
+  const typingField=tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||document.activeElement?.isContentEditable
+  if(!typingField&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==='/'){
+    e.preventDefault()
+    $('#query')?.focus()
   }
 })
 document.addEventListener('submit',async e=>{

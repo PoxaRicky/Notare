@@ -18,6 +18,7 @@ const visualDir=path.join(rootDir,'visual')
 function createMockServer(){
   const streams=new Set()
   const stats={actions:[],mediaHeaders:[]}
+  const account=require('./simulated-channel.cjs').session()
   let logged=null
 
   let sectors=[
@@ -124,7 +125,7 @@ function createMockServer(){
       chats:chats.filter(c=>userVisible(logged,c.sector)),
       shortcuts:shortcuts.filter(s=>userVisible(logged,s.sector)),
       settings,
-      wa:{status:'online',qr:null,error:null,typing:[]},
+      wa:{...account,status:'online',qr:null,error:null,typing:[]},
       audit:[],
       ranking:[]
     }
@@ -418,17 +419,17 @@ for(const mobile of [false,true])test('Wave-2 UI: setores dinâmicos, multisseto
   assert.ok(await ui.run("!!el('#list [data-id=c3] .wait-pill.calm') && !!el('#list [data-id=c3] .prio-pill.legal')"))
   // Ordenação por tempo de espera: urgent (c2) > legal (c3) > normal (c1)
   await ui.run("click('[data-do=toggleSort]')")
-  assert.deepEqual(await ui.run("els('#list button').map(b=>b.dataset.id)"),['c2','c3','c1'])
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c2','c3','c1'])
   // Filtro Sem resposta
   await ui.run("click('#filters [data-id=unanswered]')")
-  assert.deepEqual(await ui.run("els('#list button').map(b=>b.dataset.id)"),['c2','c1'])
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c2','c1'])
   // Filtro de setor e prioridade
   await ui.run("click('#filters [data-id=open]');fill('#q-sector','notas')")
-  assert.deepEqual(await ui.run("els('#list button').map(b=>b.dataset.id)"),['c3','c1'])
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c3','c1'])
   await ui.run("fill('#q-priority','legal')")
-  assert.deepEqual(await ui.run("els('#list button').map(b=>b.dataset.id)"),['c3'])
+  assert.deepEqual(await ui.run("els('#list [data-do=chat]').map(b=>b.dataset.id)"),['c3'])
   await ui.run("fill('#q-sector','');fill('#q-priority','')")
-  assert.equal(await ui.run("els('#list button').length"),3)
+  assert.equal(await ui.run("els('#list [data-do=chat]').length"),3)
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
 
   // 6. Abrir c1: Reply/Quote, Busca na conversa, Modelos inline (/), Prioridade e Ficha
@@ -462,8 +463,20 @@ for(const mobile of [false,true])test('Wave-2 UI: setores dinâmicos, multisseto
   const sendAct=mock.stats.actions.filter(a=>a.action==='send').at(-1)
   assert.equal(sendAct.replyToId,'m1')
   assert.ok(await ui.run("el('#history .quote-box').textContent.includes('certidão atualizada')"))
-  await ui.run("click('#history .quote-box')")
-  await ui.wait("el('#history article[data-msg-id=m1]').classList.contains('quote-flash')")
+  // Observe o destaque de 950 ms no navegador, sem depender da latência entre comandos.
+  await ui.run(`(() => {
+    const target=el('#history article[data-msg-id=m1]')
+    window.quoteFlashed=false
+    const observer=new MutationObserver(()=>{
+      if(target.classList.contains('quote-flash')){
+        window.quoteFlashed=true
+        observer.disconnect()
+      }
+    })
+    observer.observe(target,{attributes:true,attributeFilter:['class']})
+    click('#history .quote-box')
+  })()`)
+  await ui.wait("window.quoteFlashed")
 
   // Botão de prioridade no cabeçalho + Ficha com assunto/prioridade editáveis
   await ui.run("click('header [data-do=priority]')")
@@ -488,10 +501,10 @@ for(const mobile of [false,true])test('Wave-2 UI: setores dinâmicos, multisseto
   await ui.run("click('[data-do=transfer]')")
   await ui.wait("visible('dialog form[data-form=transfer]')")
   const ownerOpts=await ui.run("[...el('dialog [name=ownerId]').options].map(o=>o.textContent)")
-  assert.ok(ownerOpts.some(t=>t.includes('🟢')&&t.includes('Maria Silva')&&t.includes('Disponível')&&t.includes('1 aberto')))
-  assert.ok(ownerOpts.some(t=>t.includes('🟡')&&t.includes('João Souza')&&t.includes('Em pausa')))
-  assert.ok(ownerOpts.some(t=>t.includes('🟠')&&t.includes('Ana Costa')&&t.includes('Almoço')))
-  assert.ok(ownerOpts.some(t=>t.includes('⚫')&&t.includes('Pedro Lima')&&t.includes('Offline')))
+  assert.ok(ownerOpts.some(t=>t.includes('●')&&t.includes('Maria Silva')&&t.includes('Disponível')&&t.includes('1 aberto')))
+  assert.ok(ownerOpts.some(t=>t.includes('●')&&t.includes('João Souza')&&t.includes('Em pausa')))
+  assert.ok(ownerOpts.some(t=>t.includes('●')&&t.includes('Ana Costa')&&t.includes('Almoço')))
+  assert.ok(ownerOpts.some(t=>t.includes('○')&&t.includes('Pedro Lima')&&t.includes('Offline')))
   await ui.run("fill('dialog [name=ownerId]','u-maria');fill('dialog [name=service]','Conferência de RG');fill('dialog [name=priority]','legal');fill('dialog [name=note]','Cliente enviou certidão, falta conferir RG do cônjuge');click('dialog .primary')")
   await ui.wait("visible('.handover-banner') && el('.handover-banner').textContent.includes('falta conferir RG')")
   const trAct=mock.stats.actions.filter(a=>a.action==='transfer').at(-1)

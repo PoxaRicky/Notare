@@ -1,4 +1,5 @@
-/* Notare · Sistema visual de atendimento (claro e escuro). Autor: Henrique (@PoxaRicky) · MIT */
+/* Notare · Sistema visual de atendimento (claro e escuro). Autor: Henrique (@PoxaRicky) · MIT
+   Direção visual neutra inspirada no estilo de Matheus Mongarde (ZapFlow OS, MIT). */
 @font-face{font-family:Jakarta;src:url(jakarta.woff2);font-weight:200 800;font-display:swap}
 @font-face{font-family:Plex;src:url(mono.woff2);font-display:swap}
 :root{
@@ -77,6 +78,7 @@ button:active:not(:disabled){transform:scale(.97)}
 .night .chat-pane .internal-note .msg-bubble,.night .chat-pane .chat-notice-warn{background:#3b3125;color:#ffe0a7}
 .night .chat-pane .internal-note :is(.msg-signature,.msg-meta){color:#ffda99}
 .night .main-nav .nav-item.active{background:white;color:#131519}
+.night .brand-lockup:before{background:#f0f2f6;color:#111318}
 .night .chat-pane .msg-attachment{background:#272b31;color:white}
 .chat-pane .composer-box.mode-note [data-action=send-composer]{background:#8c520b;color:white}
 .night .chat-pane .composer-box.mode-note span{color:#664105!important}
@@ -192,4 +194,219 @@ button:active:not(:disabled){transform:scale(.97)}
  .app-shell .topbar-right{position:relative}
 }
 @media(max-width:960px){.chat-messages>.chat-notice-warn{font-size:11px;flex-wrap:nowrap}.chat-notice-warn button{flex:none}.chat-pane .composer-textarea{padding:8px 10px}}
+
+/* ==========================================================================
+   Casca autenticada do painel ao vivo (#shell > aside.card e #page.tools-page)
+   Escopado estritamente fora de #login e #desk para coesão Mongarde/Notare.
+   ========================================================================== */
+#shell > aside.card{
+  background:color-mix(in srgb,var(--paper) 76%,var(--fog));
+  border:1px solid var(--line);
+  border-radius:24px;
+  box-shadow:0 1px 0 rgba(17,19,24,.03),0 10px 28px -16px rgba(17,19,24,.14);
+  padding:14px 12px;
+  gap:11px;
+}
+html.night #shell > aside.card{
+  background:#1a1d23;
+  border-color:var(--line);
+  box-shadow:0 1px 0 rgba(255,255,255,.03),0 14px 34px -16px rgba(0,0,0,.58);
+}
+#shell > aside.card .aside-head{
+  gap:8px;
+  padding:2px 2px 0;
+}
+#shell > aside.card .brand-lockup{
+  gap:9px;
+  min-width:0;
+}
+#shell > aside.card .brand-lockup::before{
+  content:'N';
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:36px;
+  height:36px;
+  border-radius:12px;
+  background:#111318;
+  color:#ffffff;
+  font:italic 24px/1 Georgia,'Times New Roman',serif;
+  letter-spacing:-.02em;
+  box-shadow:0 1px 2px rgba(17,19,24,.14);
+}
+html.night #shell > aside.card .brand-lockup::before{
+  background:#f0f2f6;
+  color:#111318;
+  box-shadow:0 1px 2px rgba(0,0,0,.35);
+}
+#shell > aside.card .brand-name{
+  font-size:20px;
+  font-weight:700;
+  letter-spacing:-.04em;
+  color:var(--ink);
+  line-height:1.1;
+}
+#shell > aside.card .quick-search-btn{
+  border-radius:13px;
+  padding:8px 11px;
+  min-height:38px;
+  background:var(--paper);
+  border-color:var(--line);
+  color:#525866;
+  box-shadow:0 1px 2px rgba(17,19,24,.03);
+}
+#shell > aside.card .quick-search-btn:hover{
+  background:var(--paper);
+  border-color:#cdd3de;
+  color:var(--ink);
+}
+html.night #shell > aside.card .quick-search-btn{
+  background:#22262e;
+  border-color:var(--line);
+  color:var(--muted);
+}
+html.night #shell > aside.card .quick-search-btn:hover{
+  background:#282d36;
+  border-color:#4e5665;
+  color:var(--ink);
+}
+#shell > aside.card nav{
+  padding-block:10px;
+  gap:4px;
+}
+#shell > aside.card nav button{
+  border-radius:13px;
+  padding:9px 11px;
+  min-height:40px;
+  font-size:13px;
+  font-weight:550;
+  color:#525866;
+}
+#shell > aside.card nav button:hover:not([aria-pressed="true"]){
+  background:var(--paper);
+  color:var(--ink);
+}
+#shell > aside.card nav button[aria-pressed="true"]{
+  background:#111318;
+  color:#ffffff;
+  font-weight:600;
+  box-shadow:0 6px 16px -10px rgba(17,19,24,.45);
+}
+html.night #shell > aside.card nav button{
+  color:var(--muted);
+}
+html.night #shell > aside.card nav button:hover:not([aria-pressed="true"]){
+  background:#252a33;
+  color:var(--ink);
+}
+html.night #shell > aside.card nav button[aria-pressed="true"]{
+  background:#f0f2f6;
+  color:#111318;
+  box-shadow:0 6px 16px -10px rgba(0,0,0,.6);
+}
+#shell > aside.card #profile{
+  gap:6px;
+  padding-top:2px;
+}
+#shell > aside.card #profile .avail-row{
+  border-radius:12px;
+  background:var(--paper);
+  border-color:var(--line);
+}
+html.night #shell > aside.card #profile .avail-row{
+  background:#22262e;
+  border-color:var(--line);
+}
+#shell > aside.card #profile button{
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--paper);
+  color:var(--ink);
+  font-weight:600;
+}
+#shell > aside.card #profile button:hover{
+  background:var(--soft);
+  border-color:#cdd3de;
+}
+html.night #shell > aside.card #profile button{
+  background:#22262e;
+  border-color:var(--line);
+  color:var(--ink);
+}
+html.night #shell > aside.card #profile button:hover{
+  background:#2b303a;
+  border-color:#4e5665;
+}
+#shell > main > #page.tools-page:not(.ranking-page){
+  background:transparent;
+  border-color:transparent;
+  box-shadow:none;
+  border-radius:0;
+}
+#shell > main > #page.ranking-page{
+  border-radius:24px;
+  border:1px solid var(--line);
+}
+@media(min-width:768px) and (max-width:1179px){
+  #shell > aside.card:not(.expanded){
+    padding:10px 8px;
+    border-radius:20px;
+  }
+  #shell > aside.card:not(.expanded) .quick-search-btn,
+  #shell > aside.card:not(.expanded) nav button{
+    padding:8px;
+    min-height:42px;
+  }
+  #shell > aside.card.expanded{
+    padding:14px 12px;
+    border-radius:24px;
+  }
+}
+@media(max-width:767px){
+  #shell > aside.card{
+    border-radius:0;
+    border-inline:0;
+    border-top:0;
+    box-shadow:0 1px 0 var(--line);
+    padding:8px 10px;
+    gap:8px;
+  }
+  #shell > aside.card .aside-head{
+    flex-wrap:nowrap;
+    gap:6px;
+    padding:0;
+  }
+  #shell > aside.card .brand-lockup{
+    gap:7px;
+  }
+  #shell > aside.card .brand-lockup::before{
+    width:30px;
+    height:30px;
+    border-radius:10px;
+    font-size:19px;
+  }
+  #shell > aside.card .brand-name{
+    font-size:18px;
+  }
+  #shell > aside.card #connection{
+    max-width:44vw;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  #shell > aside.card nav button,
+  #shell > aside.card .quick-search-btn,
+  #shell > aside.card #profile button{
+    min-height:44px;
+  }
+  #shell > aside.card nav button{
+    padding:8px 9px;
+    gap:7px;
+  }
+  #shell > main > #page.ranking-page{
+    border-radius:0;
+    border-inline:0;
+    border-bottom:0;
+  }
+}
 

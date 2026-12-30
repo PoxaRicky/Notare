@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { createHash, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto')
+const { createHash, createHmac, randomUUID, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto')
 const QR = require('qrcode')
 const logger = require('pino')({ level: 'silent' })
 
@@ -43,6 +43,16 @@ async function attachment(lib, kind, item, signal) {
 }
 
 const pn = jid => /^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1]
+function ownPhone(sock, state) {
+  const phones = new Set()
+  for (const me of [sock.user, state.creds?.me]) {
+    for (const jid of [me?.id, me?.phoneNumber]) {
+      if (typeof jid === 'string' && pn(jid)) phones.add(pn(jid))
+    }
+  }
+  return phones.size === 1 ? phones.values().next().value : ''
+}
+
 async function identify(sock, jid, alt) {
   if (pn(jid)) return pn(jid)
   if (!/^\d+(?::\d+)?@lid$/.test(jid)) return
@@ -200,7 +210,9 @@ function sendWithQuote(sock, jid, payload, quoted) {
 function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPhoto = globalThis.fetch }, load = () => import('@whiskeysockets/baileys')) {
   if (!path.isAbsolute(dir) || path.resolve(dir) === path.parse(dir).root) throw new Error('Diretório de sessão inválido')
   let mediaKey, socket, controller, retry, attempt = 0, wanted = false, generation = 0
-  let lifecycle = Promise.resolve(), inbox = Promise.resolve()
+  let lifecycle = Promise.resolve(), cacheOwner = ''
+  const offline = Object.freeze({ accountPhone:'', sessionId:'' })
+  let identity = offline
   let wa = { status: 'offline', qr: null, error: null }
   const typing = new Map(), seen = new Set(), receipts = new Map()
   const history = typeof onHistory === 'function'
@@ -208,7 +220,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
   const jids = new Map(), ownSent = new Set(), pending = new Set()
   let syncing = false, syncedChats = 0, syncedMessages = 0, lastSyncAt = null
   function report() {
-    onStatus({ ...wa, typing: [...typing.keys()], syncing, syncedChats, syncedMessages, lastSyncAt })
+    onStatus({ ...wa, ...identity, typing: [...typing.keys()], syncing,
+      ...(identity === offline ? { syncedChats:0, syncedMessages:0, lastSyncAt:null } :
+        { syncedChats, syncedMessages, lastSyncAt }) })
   }
   function cacheJid(phone,jid) {
     jids.set(phone,jid)
@@ -230,12 +244,13 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     if (cached?.until > Date.now()) return cached.value
     if (photoCount >= 4) return null
     photoCount++
-    const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])
+    const connection = controller.signal
+    const signal = AbortSignal.any([connection,AbortSignal.timeout(8000)])
     const entry = { until:Date.now()+10000 }
     photos.set(phone,entry)
     if (photos.size > 100) photos.delete(photos.keys().next().value)
     entry.value = limited(preview(socket,phone,signal,fetchPhoto),8000).catch(() => null).then(result => {
-      photoCount--
+      if (!connection.aborted) photoCount--
       entry.until = Date.now() + (result ? 120000 : 30000)
       return signal.aborted ? null : result
     })
@@ -272,7 +287,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       recent.set(phone,now)
       return true
     } catch { throw new Error('O WhatsApp não retornou o histórico agora. Tente novamente em instantes.') }
-    finally { pending.delete(phone) }
+    finally { if (old === socket) pending.delete(phone) }
   }
   const schedule = fn => {
     const task = lifecycle.then(fn)
@@ -284,7 +299,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       for (const timer of typing.values()) clearTimeout(timer)
       typing.clear()
       syncing = false
-      photos.clear(); anchors.clear()
+      identity = offline
+      mediaKey = null
+      photoCount = 0
+      photos.clear(); anchors.clear(); pending.clear()
     }
     wa = { status, error, qr }
     report()
@@ -302,11 +320,14 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     const delay = Math.min(60000, 1000 * 2 ** Math.min(attempt++, 6))
     retry = setTimeout(() => schedule(start), delay)
   }
-  async function erase() {
-    mediaKey = null
+  function resetAccount(phone) {
+    cacheOwner = phone
     seen.clear(); receipts.clear(); ownSent.clear(); recent.clear(); jids.clear()
     syncedChats = syncedMessages = 0
     lastSyncAt = null
+  }
+  async function erase() {
+    resetAccount('')
     report()
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })
   }
@@ -319,41 +340,72 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       await fs.mkdir(dir, { recursive: true, mode: 0o700 })
       const { state, saveCreds } = await lib.useMultiFileAuthState(dir)
       if (!wanted || token !== generation) return
-      if (history) mediaKey = await archiveKey(dir)
+      const rootKey = history && await archiveKey(dir)
       if (!wanted || token !== generation) return
       const sock = lib.default({ auth: state, logger, markOnlineOnConnect: false,
         syncFullHistory: history, shouldSyncHistoryMessage: () => history,
         shouldIgnoreJid: jid => /@(g\.us|broadcast|newsletter)$/.test(jid) })
       socket = sock
-      const active = () => socket === sock && generation === token
+      const current = () => socket === sock && generation === token
+      let ctx, opened = false, inbox = Promise.resolve()
+      const waiting = []
+      const active = () => current() && !!ctx && identity === ctx
+      const staleSafeWarn = () => { if (active()) warn() }
+      function listen(event, handle) {
+        sock.ev.on(event, data => {
+          if (!current()) return
+          if (active()) handle(data)
+          else if (!ctx) waiting.push(() => handle(data))
+        })
+      }
+      function authenticate() {
+        const accountPhone = ownPhone(sock,state)
+        if (ctx) {
+          // A changed identity requires a fresh socket and fresh event queues.
+          if (ctx.accountPhone !== accountPhone) {
+            stop(false).then(() => { if (!wanted) publish('offline','Conta alterada. Conecte novamente.') }).catch(() => {})
+          }
+          return
+        }
+        if (!accountPhone) return publish('connecting','Aguardando identificação da conta.')
+        if (cacheOwner !== accountPhone) resetAccount(accountPhone)
+        ctx = identity = Object.freeze({ accountPhone, sessionId:randomUUID() })
+        if (history) mediaKey = createHmac('sha256',rootKey).update(accountPhone).digest()
+        attempt = 0
+        publish('online')
+        for (const run of waiting.splice(0)) if (active()) run()
+      }
       controller = new AbortController()
       sock.ev.on('creds.update', () => {
-        if (active()) schedule(async () => {
+        if (!current()) return
+        if (opened) authenticate()
+        if (current()) schedule(async () => {
           try { await saveCreds() }
-          catch { publish(wa.status, 'Falha ao salvar sessão', wa.qr) }
+          catch { if (current()) publish(wa.status, 'Falha ao salvar sessão', wa.qr) }
         })
       })
       sock.ev.on('connection.update', update => {
-        if (!active()) return
+        if (!current()) return
         if (update.connection === 'close') {
           socket = null
           controller.abort()
-          photos.clear(); anchors.clear()
+          waiting.length = 0
+          publish('connecting')
           schedule(() => token === generation && reconnect(update.lastDisconnect?.error?.output?.statusCode))
         } else if (update.connection === 'open') {
-          attempt = 0
-          publish('online')
+          opened = true
+          authenticate()
         } else if (update.qr) {
           schedule(async () => {
             const qr = await QR.toDataURL(update.qr)
-            if (active() && wa.status === 'connecting') publish('connecting', null, qr)
+            if (current() && !opened && wa.status === 'connecting') publish('connecting', null, qr)
           })
         }
       })
       const startedAt = Math.floor(Date.now()/1000)*1000
       async function resolvePhone(jid, alt) {
         const phone = await identify(sock,jid,alt)
-        if (!active() || !phone || phone === pn(sock.user?.id)) return
+        if (!active() || !phone || phone === ctx.accountPhone) return
         cacheJid(phone,jid)
         return phone
       }
@@ -379,7 +431,8 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
               if (!active()) return
               if (!key || (ownOnly && !key.fromMe)) continue
               const phone = await resolvePhone(key.remoteJid,key.remoteJidAlt).catch(() => null)
-              if (!phone || phone === pn(sock.user?.id)) continue
+              if (!active()) return
+              if (!phone) continue
               const row = historical(msg,phone)
               if (!row) continue
               const id = phone+':'+row.direction+':'+row.external
@@ -393,7 +446,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             }
             if (active() && batch.length) {
               batch.forEach(remember)
-              await onHistory(batch)
+              await onHistory(batch,ctx)
               if (active() && !ownOnly) {
                 syncedMessages += batch.length
                 report()
@@ -408,32 +461,38 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
           if (!active() || !Array.isArray(contacts)) return
           imports = imports.then(async () => {
             const batch = []
+            let scanned = 0
             for (const c of contacts) {
+              // Yield even for skipped contacts so disconnects can cancel long imports.
+              if (scanned && scanned % 250 === 0) await new Promise(resolve => setImmediate(resolve))
+              scanned++
               if (!active()) return
+              if (!c) continue
               const name = c.name || c.notify || c.verifiedName
               const phone = await resolvePhone(c.id || c.remoteJid,c.phoneNumber || c.pnJid).catch(() => null)
+              if (!active()) return
               if (!phone) continue
               if (chats) syncedChats++
               if (name) batch.push({phone,name,contact:true})
-              if (active() && batch.length === 250) await onHistory(batch.splice(0))
+              if (active() && batch.length === 250) await onHistory(batch.splice(0),ctx)
             }
-            if (active() && batch.length) await onHistory(batch)
+            if (active() && batch.length) await onHistory(batch,ctx)
             if (active() && chats) report()
           }).catch(() => { if (active()) warn() })
         }
-        sock.ev.on('messaging-history.set', ({ messages, contacts, chats }) => {
+        listen('messaging-history.set', ({ messages, contacts, chats }) => {
           if (!active()) return
           syncing = true
           report()
           names(chats,true); names(contacts); enqueue(messages)
           finishSync()
         })
-        sock.ev.on('chats.upsert', chats => names(chats,true))
-        sock.ev.on('chats.update', chats => names(chats,true))
-        sock.ev.on('contacts.upsert',names)
-        sock.ev.on('contacts.update',names)
+        listen('chats.upsert', chats => names(chats,true))
+        listen('chats.update', chats => names(chats,true))
+        listen('contacts.upsert',names)
+        listen('contacts.update',names)
       }
-      sock.ev.on('messages.upsert', ({ type, messages }) => {
+      listen('messages.upsert', ({ type, messages }) => {
         if (type === 'append') return enqueue(messages)
         if (!active() || type !== 'notify') return
         enqueue(messages,true)
@@ -446,7 +505,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             const at = timestamp(msg.messageTimestamp) || Date.now()
             if (key.fromMe && (wa.status !== 'online' || at < startedAt || ownSent.has(key.id))) return
             const unique = phone + ':' + key.id
-            if (!phone || phone === pn(sock.user?.id) || seen.has(unique)) return
+            if (!active() || !phone || seen.has(unique)) return
             const body = message.ephemeralMessage?.message || message
             const content = body.documentWithCaptionMessage?.message || body
             const kind = ['image','audio','video','document'].find(k => content[k + 'Message'])
@@ -461,17 +520,18 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             const quoted = incomingQuote(content, sock.user)
             await onMessage({ id: key.id, phone, name: key.fromMe ? '' : msg.pushName || '', text,
               ...(key.fromMe && { fromMe:true, fromPhone:true }),
-              at, media, ...(quoted && { quoted }) })
+              at, media, ...(quoted && { quoted }) },ctx)
+            if (!active()) return
             seen.add(unique)
             if (seen.size > 10000) seen.delete(seen.values().next().value)
             if (active()) subscribe(sock, phone + '@s.whatsapp.net')
-          }).catch(warn)
+          }).catch(staleSafeWarn)
         }
       })
       sock.ev.on('presence.update', ({ id, presences }) => {
         if (!active() || wa.status !== 'online') return
         identify(sock, id).then(phone => {
-          if (!active() || !phone || !presences[id]) return
+          if (!active() || !phone || phone === ctx.accountPhone || !presences[id]) return
           clearTimeout(typing.get(phone))
           typing.delete(phone)
           if (['composing','recording'].includes(presences[id].lastKnownPresence)) {
@@ -481,9 +541,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             }, 10000))
           }
           publish(wa.status, wa.error, wa.qr)
-        }).catch(warn)
+        }).catch(staleSafeWarn)
       })
-      sock.ev.on('messages.update', updates => {
+      listen('messages.update', updates => {
         for (const { key, update } of updates) {
           const status = ['failed', null, 'sent', 'delivered', 'read', 'read'][update.status]
           if (active() && key.fromMe && key.id && status && (pn(key.remoteJid) || /^\d+@lid$/.test(key.remoteJid))) {
@@ -491,7 +551,7 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
             if (previous >= update.status && (update.status !== 0 || previous >= 3 || previous === 0)) continue
             receipts.set(key.id, update.status)
             if (receipts.size > 10000) receipts.delete(receipts.keys().next().value)
-            Promise.resolve().then(() => onReceipt({ id: key.id, status })).catch(warn)
+            Promise.resolve().then(() => active() && onReceipt({ id: key.id, status },ctx)).catch(staleSafeWarn)
           }
         }
       })
@@ -519,7 +579,9 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
     const sock = socket
     if (!sock || wa.status !== 'online') return null
     const signal = controller.signal
-    const { item, jid } = unseal(mediaKey,row)
+    let decoded
+    try { decoded = unseal(mediaKey,row) } catch { return null }
+    const { item, jid } = decoded
     if (await identify(sock,jid,phone+'@s.whatsapp.net') !== phone || signal.aborted) return null
     try { return await attachment(await load(),kind,item,signal) }
     catch (err) {
@@ -572,12 +634,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       try {
         const old = socket
         const result = await limited(sendWithQuote(old, jid, { text, linkPreview: null }, opts?.quoted), 30000)
-        if (!result?.key?.id) throw new Error()
-        if (old === socket) {
-          sent(result.key.id)
-          remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
-          subscribe(old, jid)
-        }
+        if (!result?.key?.id || old !== socket) throw new Error()
+        sent(result.key.id)
+        remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
+        subscribe(old, jid)
         return result.key.id
       } catch { throw new Error('Envio incerto. Confira no celular antes de repetir.') }
     },
@@ -604,12 +664,10 @@ function createChannel({ dir, onMessage, onStatus, onReceipt, onHistory, fetchPh
       try {
         const old = socket
         const result = await limited(sendWithQuote(old, jid, payload, quoted), 45000)
-        if (!result?.key?.id) throw new Error()
-        if (old === socket) {
-          sent(result.key.id)
-          remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
-          subscribe(old, jid)
-        }
+        if (!result?.key?.id || old !== socket) throw new Error()
+        sent(result.key.id)
+        remember({ phone, external:result.key.id, direction:'out', at:timestamp(result.messageTimestamp) || Date.now() })
+        subscribe(old, jid)
         return result.key.id
       } catch { throw new Error('Falha ao enviar anexo. Confira no celular antes de repetir.') }
     }

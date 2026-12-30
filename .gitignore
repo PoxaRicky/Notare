@@ -1,6 +1,7 @@
 node_modules/
 coord/
-docs/
+docs/*
+!docs/DIAGNOSTICO.md
 .env*
 *.log
 *.zip

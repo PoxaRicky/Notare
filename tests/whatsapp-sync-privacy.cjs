@@ -1,4 +1,5 @@
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 // Henrique (@PoxaRicky) · MIT
 const test=require('node:test')
 const assert=require('node:assert/strict')
@@ -10,11 +11,11 @@ test('Sincronização, fila privada e assinaturas',async t=>{
   const password='teste-privado',phone='5511900000021',wire=[],media=[]
   let hooks
   const server=createServer({home,origin:'',adminPassword:password,createChannel(api){
-    hooks=api
+    hooks=simulatedChannel(api)
     return {close(){},send(p,text){return 's'+wire.push(text)},
       sendMedia(p,item){return 'm'+media.push(item)},
       editMessage(p,id,text){wire.push(text)},
-      requestHistory(){throw Error('Aguarde um minuto para tentar novamente')},
+      requestHistory(){throw Error('private channel detail')},
       downloadArchive(){return {data:Buffer.from('pdf'),mime:'application/pdf',name:'teste.pdf'}}}
   }})
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
@@ -40,8 +41,8 @@ test('Sincronização, fila privada e assinaturas',async t=>{
     active:true,role:'triagem',signature:'Equipe'})
   const ana=await client('ana'),bia=await client('bia')
   const progress={syncing:true,syncedChats:1,syncedMessages:2,lastSyncAt:123}
-  hooks.onStatus({status:'online',...progress})
-  hooks.onStatus({typing:[]})
+  hooks.online(progress)
+  hooks.online({...progress,typing:[]})
   const {wa}=await ana.get('state')
   for(const key in progress)assert.equal(wa[key],progress[key])
   const stream=await fetch(origin+'/api/events',{headers:ana.headers,signal:AbortSignal.timeout(6000)})
@@ -78,7 +79,7 @@ test('Sincronização, fila privada e assinaturas',async t=>{
     await bia.get(route,403)
   for(const action of ['send','edit','priority','service','history','archiveSend','openWhatsapp'])
     await bia.post(action,action==='history'?{chatId}:{chatId,phone,text:'oi'},403)
-  assert.equal((await ana.post('history',{chatId},502)).error,'Aguarde um minuto para tentar novamente')
+  assert.equal((await ana.post('history',{chatId},502)).error,'Falha ao solicitar hist\u00f3rico ao WhatsApp')
   const before=wire.length
   const sent={phone,id:'device',fromMe:true,fromPhone:true,text:'do aparelho'}
   await hooks.onMessage({...sent,phone:'5511900000022'})

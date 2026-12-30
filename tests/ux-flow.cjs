@@ -58,6 +58,7 @@ test('Unit: ranking público (ordenação, desempate, sem nota, HH:MM, compatibi
 function createMockServer({legacy=false}={}){
   const streams=new Set()
   const stats={photoHits:{},historyHits:[],actions:[]}
+  const account=require('./simulated-channel.cjs').session()
   let logged=null
   let extraHistoryReady=false
   let slowHistoryFor=null
@@ -137,7 +138,7 @@ function createMockServer({legacy=false}={}){
       chats:visibleChats,
       shortcuts:[],
       settings,
-      wa:{status:'online',qr:null,error:null,typing:[]},
+      wa:{...account,status:'online',qr:null,error:null,typing:[]},
       audit:isAdmin?[{at:baseTime,userId:'u-admin',action:'flow',chatId:'c1'}]:[],
       ...(legacy?{}:{ranking})
     }
@@ -440,11 +441,11 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   assert.ok(await ui.run("el('dialog .svc-pill').textContent.includes('Procuração')"))
   await ui.run("click('dialog [data-do=cancel]')")
 
-  // 4. Diálogo acessível de Histórico Unificado + protocolos + dedup + paginação + solicitar ao WhatsApp + recarga manual
+  // 4. Histórico do WhatsApp, protocolos, paginação e recarga manual
   await ui.run("click('[data-do=history]')")
   await ui.wait("visible('#history-scroll .history-log')")
   assert.equal(await ui.run("el('dialog').getAttribute('aria-describedby')"),'history-disclaimer')
-  assert.ok(await ui.run("el('#history-disclaimer').textContent.includes('disponibilizado pelo WhatsApp')"))
+  assert.ok(await ui.run("el('#history-disclaimer').textContent.includes('sincronizado pelo WhatsApp')"))
   assert.ok(await ui.run("el('#history-scroll').textContent.includes('NT-2026-0000')"))
   assert.ok(await ui.run("el('#history-scroll').textContent.includes('NT-2026-0001')"))
 
@@ -455,7 +456,7 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   assert.ok(histItems[0].p.includes('Enviei certidão antiga'))
   assert.equal(histItems[1].strong,'WhatsApp da unidade')
   assert.equal(await ui.run("!!el('#history-scroll script')"),false)
-  assert.ok(histItems.some(x=>x.strong==='Nota interna · Ana Notas' && x.cls.includes('note')))
+  assert.equal(histItems.some(x=>x.cls.includes('note')||x.strong.includes('Nota interna')),false)
 
   // Carregar anteriores com cursor opaco
   await ui.run("click('[data-do=historyMore]')")
@@ -471,18 +472,19 @@ for(const mobile of [false,true])test('Fluxo completo UX, Histórico, Fotos, Aut
   await ui.run("click('[data-do=historyReload]')")
   await ui.wait("el('#history-scroll').textContent.includes('Mensagem sincronizada após solicitação')")
 
-  // Atualização SSE atualiza o diálogo aberto sem fechá-lo
+  // A mensagem local via SSE fica na conversa e o histórico continua aberto sem incorporá-la.
   mock.pushSseMessage('c1',{id:'m-sse',external:'ext-sse',at:Date.now()+1000,direction:'in',text:'Nova via SSE',userId:null,status:'received',media:null})
-  await ui.wait("el('#history-scroll').textContent.includes('Nova via SSE')")
+  await ui.wait("el('#history').textContent.includes('Nova via SSE')")
+  assert.ok(await ui.run("visible('#history-scroll') && !el('#history-scroll').textContent.includes('Nova via SSE')"))
   if(mobile)assert.ok(await ui.run('document.body.scrollWidth<=window.innerWidth'))
   await ui.run("click('dialog [data-do=cancel]')")
 
   // Busca por protocolo mantida
   if(mobile)await ui.run("click('[data-do=back]')")
   await ui.run("fill('#query','NT-2026-0002')")
-  await ui.wait("els('#list button').length===1 && el('#list').textContent.includes('João Sem Foto')")
+  await ui.wait("els('#list [data-do=chat]').length===1 && el('#list').textContent.includes('João Sem Foto')")
   await ui.run("fill('#query','')")
-  await ui.wait("els('#list button').length===2")
+  await ui.wait("els('#list [data-do=chat]').length===2")
 
   // Troca de contato cancela resposta lenta de histórico do contato anterior
   mock.setSlowHistory('c1')

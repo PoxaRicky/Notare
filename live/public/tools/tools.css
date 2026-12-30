@@ -1,13 +1,18 @@
-/* Notare · Painel Inicial e Ranking da Equipe · Henrique (@PoxaRicky) · MIT */
+/* Notare · Painel Inicial e Ranking da Equipe · Henrique (@PoxaRicky) · MIT
+   Composição neutra inspirada no estilo de Matheus Mongarde (ZapFlow OS, MIT),
+   adaptada à identidade institucional e aos tokens semânticos do Notare. */
 
 .nt-tools {
-  --nt-bg: var(--soft, #f5f6f8);
+  --nt-bg: var(--fog, #eef0f4);
   --nt-card: var(--paper, #ffffff);
-  --nt-soft: #f0f2f6;
-  --nt-edge: var(--line, #dfe3ea);
-  --nt-edge-strong: #c7ceda;
-  --nt-ink: var(--ink, #14181f);
-  --nt-sub: #555e6d;
+  --nt-soft: var(--soft, #f5f6f8);
+  --nt-edge: var(--line, #e6e8ee);
+  --nt-edge-strong: #cdd3de;
+  --nt-ink: var(--ink, #111318);
+  --nt-sub: #525866;
+  --nt-action: #111318;
+  --nt-action-hover: #262b35;
+  --nt-action-ink: #ffffff;
   --nt-accent: #126655;
   --nt-accent-hover: #0d5244;
   --nt-accent-soft: #e7f4f0;
@@ -20,6 +25,8 @@
   --nt-pend-ink: #243f82;
   --nt-err-bg: #fdecec;
   --nt-err-ink: #991b1b;
+  --nt-shadow: 0 1px 0 rgba(17, 19, 24, 0.03), 0 8px 24px -14px rgba(17, 19, 24, 0.11);
+  --nt-ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
 
   background: var(--nt-bg);
   color: var(--nt-ink);
@@ -28,7 +35,7 @@
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: clamp(14px, 2.2%, 26px);
+  padding: clamp(10px, 1.8%, 22px);
   font: 14px/1.45 Jakarta, system-ui, -apple-system, sans-serif;
   overflow-wrap: anywhere;
   container-type: inline-size;
@@ -36,13 +43,16 @@
 
 html.night .nt-tools {
   color-scheme: dark;
-  --nt-bg: #14171c;
-  --nt-card: #1c2027;
-  --nt-soft: #242933;
-  --nt-edge: #2f3642;
-  --nt-edge-strong: #434d5e;
-  --nt-ink: #f2f4f8;
-  --nt-sub: #a9b2c2;
+  --nt-bg: var(--fog, #111317);
+  --nt-card: var(--paper, #202328);
+  --nt-soft: var(--soft, #2a2e35);
+  --nt-edge: var(--line, #383d46);
+  --nt-edge-strong: #4e5665;
+  --nt-ink: var(--ink, #f5f6f8);
+  --nt-sub: var(--muted, #b6bdc8);
+  --nt-action: #f0f2f6;
+  --nt-action-hover: #ffffff;
+  --nt-action-ink: #111318;
   --nt-accent: #177a66;
   --nt-accent-hover: #1d927a;
   --nt-accent-soft: #142c26;
@@ -55,6 +65,7 @@ html.night .nt-tools {
   --nt-pend-ink: #a9c4ff;
   --nt-err-bg: #331919;
   --nt-err-ink: #fca5a5;
+  --nt-shadow: 0 1px 0 rgba(255, 255, 255, 0.03), 0 12px 28px -16px rgba(0, 0, 0, 0.56);
 }
 
 .nt-tools,
@@ -75,12 +86,10 @@ html.night .nt-tools {
 
 .nt-eyebrow {
   display: inline-block;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font: 600 10.5px/1.3 Plex, ui-monospace, monospace;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--nt-sub);
-  line-height: 1.3;
 }
 
 .nt-dot {
@@ -92,7 +101,7 @@ html.night .nt-tools {
   flex: none;
 }
 
-/* Buttons */
+/* Buttons — ações primárias neutras de alto contraste em pílula (Mongarde/Notare) */
 .nt-tools .nt-btn {
   display: inline-flex;
   align-items: center;
@@ -102,37 +111,43 @@ html.night .nt-tools {
   color: var(--nt-ink);
   background: var(--nt-card);
   border: 1px solid var(--nt-edge);
-  border-radius: 10px;
+  border-radius: 999px;
   min-height: 38px;
-  padding: 8px 13px;
+  padding: 8px 15px;
   cursor: pointer;
   white-space: nowrap;
   max-width: 100%;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  transition: border-color 0.16s var(--nt-ease-ui), background-color 0.16s var(--nt-ease-ui), color 0.16s var(--nt-ease-ui), box-shadow 0.16s var(--nt-ease-ui);
 }
 
 .nt-tools .nt-btn:hover:not(:disabled) {
-  border-color: var(--nt-accent);
+  border-color: var(--nt-edge-strong);
   background: var(--nt-soft);
 }
 
 .nt-tools .nt-btn.primary {
-  background: var(--nt-accent);
-  border-color: var(--nt-accent);
-  color: #ffffff;
-  font-weight: 700;
+  background: var(--nt-action);
+  border-color: var(--nt-action);
+  color: var(--nt-action-ink);
+  font-weight: 650;
+  box-shadow: 0 6px 18px -12px rgba(17, 19, 24, 0.42);
 }
 
 .nt-tools .nt-btn.primary:hover:not(:disabled) {
-  background: var(--nt-accent-hover);
-  border-color: var(--nt-accent-hover);
+  background: var(--nt-action-hover);
+  border-color: var(--nt-action-hover);
+  box-shadow: 0 8px 22px -12px rgba(17, 19, 24, 0.5);
+}
+
+html.night .nt-tools .nt-btn.primary {
+  box-shadow: 0 6px 18px -12px rgba(0, 0, 0, 0.6);
 }
 
 .nt-tools .nt-btn.sm {
-  min-height: 30px;
-  padding: 5px 10px;
+  min-height: 32px;
+  padding: 5px 12px;
   font-size: 12px;
-  border-radius: 8px;
+  border-radius: 999px;
 }
 
 .nt-tools .nt-btn:disabled {
@@ -169,43 +184,46 @@ html.night .nt-tools {
    ========================================================================== */
 
 .nt-dash {
-  max-width: 1180px;
+  max-width: 1240px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
 }
 
 .nt-dash-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--nt-edge);
+  padding: 16px 20px;
+  border-radius: 22px;
+  background: var(--nt-card);
+  border: 1px solid var(--nt-edge);
+  box-shadow: var(--nt-shadow);
 }
 
 .nt-dash-intro {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   min-width: 0;
-  flex: 1 1 300px;
+  flex: 1 1 280px;
 }
 
 .nt-dash-intro-text {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
 .nt-rank-avatar.md {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
   font-size: 15px;
   border: 1px solid var(--nt-edge);
 }
@@ -213,12 +231,12 @@ html.night .nt-tools {
 .nt-dash-eyebrow-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   flex-wrap: wrap;
 }
 
 .nt-dash-time {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--nt-sub);
 }
 
@@ -230,10 +248,11 @@ html.night .nt-tools {
 }
 
 .nt-dash-title-row h2 {
-  font-size: clamp(21px, 2.3cqi, 26px);
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.15;
+  font-size: clamp(23px, 2.5cqi, 30px);
+  font-weight: 500;
+  letter-spacing: -0.028em;
+  line-height: 1.16;
+  color: var(--nt-ink);
 }
 
 .nt-dash-sub {
@@ -279,28 +298,29 @@ html.night .nt-tools {
 .nt-pulse-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .nt-pulse-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
   text-align: left;
   background: var(--nt-card);
   color: var(--nt-ink);
   border: 1px solid var(--nt-edge);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: var(--nt-shadow);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.16s var(--nt-ease-ui), background-color 0.16s var(--nt-ease-ui), box-shadow 0.16s var(--nt-ease-ui);
 }
 
 .nt-pulse-item:hover {
-  border-color: var(--nt-accent);
+  border-color: var(--nt-edge-strong);
   background: var(--nt-card);
 }
 
@@ -336,9 +356,9 @@ html.night .nt-tools {
 }
 
 .nt-pulse-val {
-  font-size: clamp(22px, 2.2cqi, 26px);
-  font-weight: 800;
-  line-height: 1.15;
+  font-size: clamp(23px, 2.4cqi, 28px);
+  font-weight: 650;
+  line-height: 1.12;
   letter-spacing: -0.03em;
   color: var(--nt-ink);
 }
@@ -365,7 +385,7 @@ html.night .nt-tools {
 .nt-dash-body {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
-  gap: 16px;
+  gap: 14px;
   align-items: start;
   min-width: 0;
 }
@@ -380,8 +400,9 @@ html.night .nt-tools {
 .nt-panel {
   background: var(--nt-card);
   border: 1px solid var(--nt-edge);
-  border-radius: 16px;
-  padding: 15px 16px;
+  border-radius: 22px;
+  padding: 16px 18px;
+  box-shadow: var(--nt-shadow);
   min-width: 0;
 }
 
@@ -402,8 +423,8 @@ html.night .nt-tools {
 }
 
 .nt-panel-head h3 {
-  font-size: 15px;
-  font-weight: 750;
+  font-size: 15.5px;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -564,8 +585,9 @@ html.night .nt-tools {
   gap: 8px;
   min-width: 0;
   background: var(--nt-soft);
-  padding: 7px 9px;
-  border-radius: 10px;
+  border: 1px solid var(--nt-edge);
+  padding: 8px 10px;
+  border-radius: 14px;
 }
 .nt-sup-person .nt-rank-avatar { background: var(--nt-accent-soft); color: var(--nt-accent-ink); }
 .nt-sup-info { min-width: 0; flex: 1; }
@@ -693,10 +715,10 @@ html.night .nt-tools {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
   border: 1px solid var(--nt-edge);
-  background: var(--nt-bg);
+  background: var(--nt-soft);
   min-width: 0;
 }
 
@@ -800,19 +822,19 @@ html.night .nt-medal.m3 {
   justify-content: center;
   width: 100%;
   margin-top: 10px;
-  min-height: 34px;
-  padding: 6px 10px;
-  border-radius: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
   background: var(--nt-soft);
   border: 1px solid var(--nt-edge);
-  color: var(--nt-accent-ink);
-  font: 700 12.5px/1.2 Jakarta, system-ui, sans-serif;
+  color: var(--nt-ink);
+  font: 650 12.5px/1.2 Jakarta, system-ui, sans-serif;
   cursor: pointer;
 }
 
 .nt-side-link:hover {
-  border-color: var(--nt-accent);
-  background: var(--nt-accent-soft);
+  border-color: var(--nt-edge-strong);
+  background: var(--nt-bg);
 }
 
 .nt-side-empty {
@@ -904,7 +926,7 @@ html.night .nt-medal.m3 {
 }
 
 html.night .nt-rank-stage {
-  background-color: #14171c;
+  background-color: var(--nt-bg);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%2378dfc2' stroke-width='0.8' stroke-opacity='0.05'%3E%3Cpath d='M32 4 L60 32 L32 60 L4 32 Z'/%3E%3Ccircle cx='32' cy='32' r='6'/%3E%3C/g%3E%3C/svg%3E");
 }
 
@@ -944,10 +966,10 @@ html.night .nt-rank-stage {
 }
 
 .nt-rank-heading-line h2 {
-  font-size: clamp(19px, 2.2cqi, 23px);
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.1;
+  font-size: clamp(20px, 2.3cqi, 25px);
+  font-weight: 550;
+  letter-spacing: -0.028em;
+  line-height: 1.12;
 }
 
 .nt-live-pill {
@@ -973,26 +995,27 @@ html.night .nt-rank-stage {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px;
+  padding: 4px;
   background: var(--nt-card);
   border: 1px solid var(--nt-edge);
-  border-radius: 10px;
+  border-radius: 999px;
+  box-shadow: var(--nt-shadow);
   align-self: flex-start;
   max-width: 100%;
   flex-wrap: wrap;
 }
 
 .nt-tab {
-  min-height: 28px;
-  padding: 4px 12px;
+  min-height: 30px;
+  padding: 5px 14px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 999px;
   background: transparent;
   color: var(--nt-sub);
-  font: 650 12px/1.2 Jakarta, system-ui, sans-serif;
+  font: 600 12px/1.2 Jakarta, system-ui, sans-serif;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.16s var(--nt-ease-ui), color 0.16s var(--nt-ease-ui);
 }
 
 .nt-tab:hover {
@@ -1001,8 +1024,8 @@ html.night .nt-rank-stage {
 }
 
 .nt-tab.is-active {
-  background: var(--nt-accent);
-  color: #ffffff;
+  background: var(--nt-action);
+  color: var(--nt-action-ink);
 }
 
 /* Institutional Podium (2 — 1 — 3) coupled directly to the card below */
@@ -1139,7 +1162,7 @@ html.night .nt-rank-stage {
   font-family: Plex, ui-monospace, monospace;
   font-weight: 800;
   position: relative;
-  border-radius: 8px 8px 0 0;
+  border-radius: 12px 12px 0 0;
   border: 1px solid transparent;
   border-bottom: 0;
 }
@@ -1203,7 +1226,8 @@ html.night .nt-podium-slot.p3 .nt-podium-block {
   background: var(--nt-card);
   border: 1px solid var(--nt-edge);
   border-top: 2px solid var(--nt-accent);
-  border-radius: 10px 10px 14px 14px;
+  border-radius: 14px 14px 20px 20px;
+  box-shadow: var(--nt-shadow);
   overflow: hidden;
 }
 
@@ -1362,10 +1386,11 @@ html.night .nt-me-pill {
    ========================================================================== */
 
 @media screen and (max-height: 720px) and (min-width: 960px) {
-  .nt-tools.nt-dashboard-view { padding: 12px 16px; }
+  .nt-tools.nt-dashboard-view { padding: 10px 14px; }
   .nt-dash, .nt-dash-side { gap: 10px; }
-  .nt-panel { padding: 10px 12px; }
-  .nt-panel-head { margin-bottom: 7px; }
+  .nt-dash-head { padding: 12px 16px; }
+  .nt-panel { padding: 12px 14px; }
+  .nt-panel-head { margin-bottom: 8px; }
   .nt-att-list { max-height: 32vh; overflow-y: auto; }
   .nt-podium-slot.p1 .nt-podium-block { height: 54px; }
   .nt-podium-slot.p2 .nt-podium-block { height: 39px; }
@@ -1393,6 +1418,23 @@ html.night .nt-me-pill {
 
   .nt-dash-head {
     align-items: stretch;
+    padding: 14px;
+    border-radius: 18px;
+  }
+
+  .nt-panel {
+    border-radius: 18px;
+    padding: 14px;
+  }
+
+  .nt-pulse-item {
+    border-radius: 16px;
+    padding: 12px;
+  }
+
+  .nt-pulse-label {
+    white-space: normal;
+    line-height: 1.25;
   }
 
   .nt-dash-actions {
@@ -1411,6 +1453,10 @@ html.night .nt-me-pill {
   .nt-tools .nt-inline-link,
   .nt-tools .nt-pulse-item {
     min-height: 44px;
+  }
+
+  .nt-tools .nt-btn.sm {
+    padding: 6px 16px;
   }
 
   .nt-att-item {
@@ -1439,12 +1485,14 @@ html.night .nt-me-pill {
     width: 100%;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 16px;
   }
 
   .nt-tab {
-    padding: 6px 6px;
-    font-size: 11.5px;
+    padding: 6px 4px;
+    font-size: 11px;
     text-align: center;
+    border-radius: 12px;
   }
 
   .nt-podium {

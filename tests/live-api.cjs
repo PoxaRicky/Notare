@@ -1,4 +1,5 @@
 ﻿'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
@@ -11,8 +12,8 @@ test('API local, concorrência, mídia e reinício',async t=>{
   const password='Teste12345'
   async function boot(adminPassword){
     server=createServer({home,adminPassword,origin:'',createChannel(h){
-      hooks=h
-      return {close(){},connect(){h.onStatus({status:'online',qr:'data:qr'})},
+      hooks=simulatedChannel(h)
+      return {close(){},connect(){hooks.online({qr:'data:qr'})},
         send(phone,text){sent.push(text);return 'id'+sent.length}}
     }})
     await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -79,7 +80,10 @@ test('API local, concorrência, mídia e reinício',async t=>{
   assert.ok(Number.isSafeInteger(closedAt)&&closedAt>0)
   await server.shutdown()
   await boot('alterada')
-  const restored=await admin.login('admin')
+  const offline=await admin.login('admin')
+  assert.deepEqual(offline.chats,[])
+  await admin.post('connect')
+  const restored=await (await admin.get()).json()
   assert.equal(restored.chats[0].records[0].title,'Novo')
   assert.equal(restored.chats[0].messages[2].status,'read')
   assert.ok(restored.audit.some(e=>e.action==='transfer'))

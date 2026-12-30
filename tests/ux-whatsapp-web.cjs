@@ -19,8 +19,9 @@ const png1x1=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQV
 function createMockServer(){
   const streams=new Set()
   const stats={actions:[],whatsappHits:[],historyHits:[],mediaHeaders:[]}
+  const account=require('./simulated-channel.cjs').session()
   let logged=null
-  let waState={status:'online',qr:null,error:null,typing:[],syncing:false,syncedChats:4,syncedMessages:18,lastSyncAt:Date.now()-10000}
+  let waState={...account,status:'online',qr:null,error:null,typing:[],syncing:false,syncedChats:4,syncedMessages:18,lastSyncAt:Date.now()-10000}
   const recovered=new Set()
 
   const sectors=[

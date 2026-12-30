@@ -18,7 +18,7 @@ Para proxy reverso local configure NOTARE_ORIGIN com a origem pública HTTPS exa
 - login(login,password) aceita login sem distinção entre maiúsculas e minúsculas. logout() invalida a sessão.
 - Somente admin pode executar user(id opcional,name,jobTitle,login,password,role,active), connect(), disconnect() e settings(settings). A senha é obrigatória na criação e opcional na edição. role é admin ou um ID de setor. sectors opcional lista de 1 a 20 IDs autorizados. Sem a lista vale o setor de role. Alterar usuário revoga as outras sessões dele. Desativação ou perda de acesso devolve à fila somente os atendimentos abertos afetados. O administrador não pode desativar ou rebaixar a própria conta.
 - Admin vê todos os setores, o QR e as últimas 500 entradas de auditoria. A trilha completa fica no banco. Demais usuários veem conversas, documentos e atalhos dos setores autorizados e o diretório da equipe sem os logins alheios.
-- start(phone,name) abre contato único com telefone internacional de 7 a 15 dígitos, na fila do setor do autor (triagem para admin). Não envia texto. Entradas de novos contatos vão à fila de triagem. O histórico é único por telefone.
+- start(phone,name) abre contato único com telefone internacional de 7 a 15 dígitos, na fila do setor do autor (triagem para admin). Não envia texto. Entradas de novos contatos vão à fila de triagem. Cada conta conectada mantém seu próprio histórico por contato.
 - claim(chatId) exige conversa aberta e livre no setor visível. A atualização condicional sob transação imediata permite um único vencedor. reopen(chatId) devolve uma conversa encerrada à fila do último setor. Uma nova mensagem recebida também reabre, exceto resposta à avaliação. Ambas limpam closedAt.
 - Apenas responsável ou admin, em conversa aberta, podem usar transfer(chatId,sector,ownerId), close(chatId), send(chatId,text), note(chatId,text), edit(chatId,name,cpf,tags) e record(chatId,record). Transferência exige destinatário ativo do setor ou admin, ou null para fila. A nota de transferência acompanha o histórico. close grava closedAt e libera o responsável. tags é uma lista de textos. Notas são internas. Um envio failed ou pending após interrupção pode ter chegado ao destino. Confira antes de repetir.
 - record contém type (pedido, agenda, daje ou protesto), title, detail, dueAt (data ou null), status e id somente na edição. shortcut(shortcut) recebe sector, key, text e id somente na edição. deleteShortcut(id) remove o atalho. A equipe pode gerir atalhos dos setores autorizados.
@@ -48,9 +48,17 @@ Todos os usuários autenticados recebem ranking com {userId,name,jobTitle,role,a
 
 Qualquer usuário autenticado pode editar seus próprios dados com a ação profile(name,jobTitle,currentPassword opcional,newPassword opcional) e remover sua foto com removeAvatar(). POST /api/user-photo recebe imagem binária JPEG, PNG ou WebP até 2 MiB (validada por assinatura de bytes) e retorna o estado atualizado. GET /api/user-photo/:id entrega a foto autenticada com Cache-Control private, no-store. O campo avatarUrl é sincronizado em me, users e ranking.
 
+## Conta conectada e acesso às conversas
+
+O login da equipe e a conexão do WhatsApp são independentes. O acesso às conversas exige wa.status igual a online, wa.accountPhone com os dígitos do número autenticado e wa.sessionId da conexão atual. Sem conexão válida, o estado omite as conversas e as rotas de conversa retornam HTTP 503 para usuários autenticados.
+
+Ao mudar de sessão, descarte respostas pendentes, páginas, anexos e seleções da sessão anterior. Mesmo que o contato tenha o mesmo telefone, o servidor separa os registros por conta. Os dados antigos sem identificação de conta ficam preservados fora da consulta.
+
+O acervo exibe as mensagens que o WhatsApp disponibilizou para sincronização. Notas e registros operacionais locais não completam lacunas do acervo. O fim da paginação indica o fim dos dados disponíveis naquele momento. Não garante que todas as mensagens do aparelho tenham sido recebidas.
+
 ## Histórico e foto
 
-GET /api/history?chatId=... aceita before opcional com o cursor opaco nextBefore da página anterior. Retorna {messages,nextBefore} com até 100 itens. A ação history(chatId) solicita importação anterior à mensagem mais antiga e retorna o estado normal. Consulte a página novamente após a importação. Lotes históricos não entram no fluxo nem geram eventos SSE.
+GET /api/history?chatId=... aceita before opcional com o cursor opaco nextBefore da página anterior. Retorna {messages,nextBefore} com até 100 itens. A ação history(chatId) solicita importação anterior à mensagem mais antiga e retorna o estado normal. Consulte a página novamente após a importação. Lotes históricos não acionam o fluxo de atendimento. O servidor agrupa os avisos de atualização do acervo via SSE.
 
 GET /api/photo?chatId=... retorna imagem ou 204, com Cache-Control private, no-store. A sessão e o setor são verificados novamente após a busca. Foto e histórico exigem a mesma visibilidade da conversa que os anexos.
 

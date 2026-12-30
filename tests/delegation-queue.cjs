@@ -1,4 +1,5 @@
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
@@ -11,8 +12,8 @@ test('Fila manual, setores, presença, transferência e citações',async t=>{
   const password='Teste12345'
   async function boot(adminPassword){
     server=createServer({home,adminPassword,origin:'',createChannel(h){
-      hooks=h
-      return {close(){},connect(){h.onStatus({status:'online',qr:'data:qr'})},
+      hooks=simulatedChannel(h)
+      return {close(){},connect(){hooks.online({qr:'data:qr'})},
         sendMedia(...args){sent.push(args);return "media"+sent.length},send(...args){sent.push(args);return 'id'+sent.length}}
     }})
     await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -153,6 +154,8 @@ test('Fila manual, setores, presença, transferência e citações',async t=>{
     await admin.post('reassign',{chatId:id,sector:dest})
   }
   assert.equal((await state(a)).chats.length,2)
+  assert.deepEqual((await (await a.get('/whatsapp')).json()).contacts,[])
+  hooks.onHistory([phone,'5511999999902','5511999999903'].map(phone=>({phone,direction:'in',external:'sync-'+phone,text:'Outro',at:100})))
   const contacts=(await (await a.get('/whatsapp')).json()).contacts
   assert.deepEqual(contacts.map(c=>c.phone).sort(),[phone,'5511999999902'])
   await act('claim')

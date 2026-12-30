@@ -18,7 +18,7 @@ async function setup(t, options = {}) {
     useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => fs.writeFile(path.join(dir,'test'), 'mock') }),
     default(config) {
       const sock = {
-        config, ev: new EventEmitter(),
+        config, ev: new EventEmitter(), user:{id:'5511999990099:3@s.whatsapp.net'},
         sendMessage: async (to, payload) => {
           assert.equal(to, jid)
           assert.equal(payload.text,'oi')
@@ -33,7 +33,7 @@ async function setup(t, options = {}) {
     },
     async *downloadContentFromMessage(item) { downloads.push(item); yield options.bytes ? options.bytes(item) : item.bytes }
   }
-  const channel = createChannel({ dir, ...options, onMessage: m => messages.push(m),
+  const channel = createChannel({ dir, ...options, onMessage: options.onMessage || (m => messages.push(m)),
     onStatus: s => states.push(s), onReceipt: r => receipts.push(r) }, async () => lib)
   t.after(async () => { await channel.close(); await fs.rm(dir, { recursive:true, force:true }) })
   await channel.connect()
@@ -43,8 +43,9 @@ async function setup(t, options = {}) {
 }
 
 test('recebe citações por telefone e LID e ignora IDs inválidos', async t => {
-  const { receive, sockets, messages } = await setup(t)
+  const { receive, sockets, messages, ev } = await setup(t)
   sockets[0].user = { id:'5511999990001:2@s.whatsapp.net', lid:'123:2@lid' }
+  ev.emit('connection.update',{connection:'open'})
   const reply = (id, stanzaId, participant, quotedMessage) => msg(id, jid, {
     extendedTextMessage:{ text:'oi', contextInfo:{ stanzaId, participant, quotedMessage } }
   })
@@ -101,6 +102,7 @@ test('QR, presença, envio e confirmações em ordem', async t => {
 
 test('filtra histórico, grupos, eco, duplicatas e LID sem identidade ou conflitante', async t => {
   const { receive, ev, messages } = await setup(t)
+  ev.emit('connection.update',{connection:'open'})
   const echo = msg('echo'), conflict = msg('bad','1@lid'), alt = msg('alt','2@lid')
   echo.key.fromMe = true
   conflict.key.remoteJidAlt = alt.key.remoteJidAlt = '5511999990001@s.whatsapp.net'
@@ -111,7 +113,8 @@ test('filtra histórico, grupos, eco, duplicatas e LID sem identidade ou conflit
 })
 
 test('valida assinatura, tamanho declarado e fluxo, neutraliza caminho', async t => {
-  const { receive, messages, downloads } = await setup(t)
+  const { receive, messages, downloads, ev } = await setup(t)
+  ev.emit('connection.update',{connection:'open'})
   const bytes = Buffer.from('%PDF-1.7\n%%EOF')
   const doc = (id, fileLength, data = bytes) => msg(id,jid,{ documentMessage:{
     bytes:data, fileName:'../../teste.exe', fileLength, mimetype:'application/pdf' } })
@@ -375,4 +378,85 @@ test('encaminha mensagem do celular uma vez e arquiva também ecos de texto e m�
   await tick()
   assert.deepEqual(messages,[{id:'mobile',phone,name:'',text:'oi',at,media:null,fromMe:true,fromPhone:true}])
   assert.deepEqual(rows.map(r=>r.external),['sent','media','mobile'])
+})
+
+test('aguarda JID autenticado, sincroniza contatos e mensagens com a mesma identidade', async t => {
+  const history = [], live = []
+  const {ev,sockets,states,receive,channel} = await setup(t,{
+    onHistory:(batch,ctx)=>history.push({batch,ctx}),
+    onMessage:(message,ctx)=>live.push({message,ctx})
+  })
+  const sock = sockets[0]
+  sock.user = {id:'5511999990088:1@lid'}
+  const sent = msg('out')
+  sent.key.fromMe = true
+  ev.emit('messaging-history.set',{contacts:[{id:jid,name:'Ana'}],messages:[sent]})
+  ev.emit('connection.update',{connection:'open'})
+  receive(msg('in'))
+  await tick()
+  assert.equal(states.at(-1).accountPhone,'')
+  assert.equal(states.at(-1).sessionId,'')
+  assert.deepEqual([history,live],[[],[]])
+  await assert.rejects(channel.send(phone,'oi'))
+  sock.config.auth.creds = {me:{id:'5511999990077:42@s.whatsapp.net'}}
+  ev.emit('creds.update',{})
+  const {accountPhone,sessionId} = states.at(-1)
+  assert.equal(accountPhone,'5511999990077')
+  assert.ok(sessionId)
+  ev.emit('connection.update',{connection:'open'})
+  receive(msg('self',sock.config.auth.creds.me.id))
+  await tick()
+  assert.deepEqual(live.map(r=>r.message.id),['in'])
+  assert.deepEqual(history.flatMap(r=>r.batch.map(m=>m.direction || m.name)),['Ana','out'])
+  for (const {ctx} of [...history,...live]) assert.deepEqual(ctx,{accountPhone,sessionId})
+  ev.emit('connection.update',{connection:'close'})
+  assert.equal(states.at(-1).accountPhone,'')
+  assert.equal(states.at(-1).sessionId,'')
+})
+
+test('isola filas, caches, arquivos e eventos antigos ao trocar de conta', async t => {
+  const rows = [], calls = []
+  let release
+  const wait = new Promise(resolve=>{release=resolve})
+  const {sockets,states,channel,ev,receive,downloads} = await setup(t,{
+    onHistory:batch=>rows.push(...batch),
+    async onMessage(m,ctx) {
+      calls.push([m.id,ctx.accountPhone])
+      if (calls.length === 1) await wait
+    }
+  })
+  const open = sock=>sock.ev.emit('connection.update',{connection:'open'})
+  open(sockets[0])
+  const first = states.at(-1)
+  ev.emit('messaging-history.set',{messages:[msg('doc',jid,{documentMessage:{
+    mimetype:'application/pdf',fileLength:100,mediaKey:Buffer.alloc(32),
+    fileSha256:Buffer.alloc(32),directPath:'/private'
+  }})]})
+  receive(msg('same'),msg('queued'))
+  await tick()
+  assert.ok(rows[0].reference)
+  await channel.close()
+  await channel.connect()
+  sockets[1].user = {id:'5511999990088:5@s.whatsapp.net'}
+  open(sockets[1])
+  const second = states.at(-1)
+  assert.notEqual(first.sessionId,second.sessionId)
+  assert.equal(second.syncedMessages,0)
+  assert.equal(second.lastSyncAt,null)
+  assert.equal(await channel.downloadArchive(rows[0]),null)
+  assert.deepEqual(downloads,[])
+  ev.emit('contacts.upsert',[{id:jid,name:'old'}])
+  receive(msg('stale'))
+  sockets[1].ev.emit('messages.upsert',{type:'notify',messages:[msg('same')]})
+  await tick()
+  assert.deepEqual(calls,[['same','5511999990099'],['same','5511999990088']])
+  release()
+  await tick()
+  assert.equal(calls.length,2)
+  assert.equal(rows.length,1)
+  await channel.close()
+  await channel.connect()
+  sockets[2].user = sockets[1].user
+  open(sockets[2])
+  assert.notEqual(states.at(-1).sessionId,second.sessionId)
 })

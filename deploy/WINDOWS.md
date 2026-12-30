@@ -1,5 +1,15 @@
 # Servidor da equipe no Windows
 
+## Piloto local com acesso pelo Wi-Fi
+
+Depois de criar o administrador do piloto, use `node live/start.cjs --piloto --retomar --rede-local`. A mesma instância atende o PC em `http://127.0.0.1:8788` e os dispositivos da sub-rede em `https://IP-CONFIGURADO:8789`. O piloto usa o banco e a sessão de `%LOCALAPPDATA%\Notare\piloto-multi` e reutiliza apenas o endereço, a sub-rede e o TLS configurados na pasta da equipe. O vínculo existente do WhatsApp é retomado quando disponível.
+
+Sem a opção `--rede-local`, o piloto atende somente o PC. Com a opção ativa, o serviço verifica o perfil privado da conexão ao iniciar e a cada minuto. Se o endereço configurado estiver indisponível, o acesso local permanece ativo. Use o certificado público verificado nos dispositivos de teste. Mantenha o PFX e a senha no servidor.
+
+Para iniciar ao entrar no Windows, crie em `shell:startup` um atalho específico para o piloto com os argumentos acima e a raiz do projeto como pasta de trabalho. A remoção desse atalho desativa a inicialização automática do piloto.
+
+## Ambiente Equipe
+
 O comando Iniciar-Equipe.cmd executa o Node com a opção --equipe. Ao iniciar pela primeira vez, cadastre uma senha exclusiva de admin no terminal. Para parar use Q. Não abra uma segunda instância se o serviço já iniciou ao entrar no Windows.
 
 O diretório privado %LOCALAPPDATA%\Notare\equipe guarda a configuração fora do Git. Restrinja o acesso ao usuário do serviço e ao sistema. Uma instalação nova precisa de:

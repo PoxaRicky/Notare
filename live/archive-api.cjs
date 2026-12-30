@@ -3,7 +3,7 @@
 function requireValue(ok,codeHTTP=400,message='Parâmetros do histórico inválidos'){
   if(!ok)throw Object.assign(new Error(message),{codeHTTP})
 }
-function createArchiveApi({db,archive,channel,visible,requireChat,isSyncing=()=>false,userSectors=u=>u.role,audit,broadcast}){
+function createArchiveApi({db,archive,channel,requireOnline,visible,requireChat,isSyncing=()=>false,userSectors=u=>u.role,audit,broadcast}){
   const lookup=db.prepare('SELECT * FROM chats WHERE phone=?')
   const survey=db.prepare('SELECT 1 FROM survey_inputs WHERE external=?')
   function access(u,phone){
@@ -17,6 +17,7 @@ function createArchiveApi({db,archive,channel,visible,requireChat,isSyncing=()=>
     return chat
   }
   async function get(u,p,params,res,json){
+    requireOnline?.()
     const q=(params.get('q')||'').trim()
     requireValue(q.length<=256)
     if(p==='/api/whatsapp'){
@@ -54,16 +55,24 @@ function createArchiveApi({db,archive,channel,visible,requireChat,isSyncing=()=>
     return res.end(item.data)
   }
   async function action(u,b){
+    const ctx=requireOnline?.()
     const chat=access(u,b.phone)
     if(b.action==='history'){
       try{await channel.requestHistory(b.phone,archive.oldest(b.phone))}
-      catch{requireValue(false,502,'Não foi possível solicitar o histórico. Verifique o vínculo e tente novamente em um minuto.')}
+      catch{requireOnline?.(ctx);requireValue(false,502,'Não foi possível solicitar o histórico. Verifique o vínculo e tente novamente em um minuto.')}
+      requireOnline?.(ctx)
       audit(u.id,'history',chat?.id||null)
       return
     }
     requireValue(b.action==='recoverMedia'&&typeof b.messageId==='string'&&b.messageId.length>0&&b.messageId.length<=128)
     let saved=false
-    try{saved=await archive.recover(b.phone,b.messageId,channel)}catch{}
+    try{saved=await archive.recover(b.phone,b.messageId,{async downloadArchive(...args){
+      requireOnline?.(ctx)
+      const result=await channel.downloadArchive(...args)
+      requireOnline?.(ctx)
+      return result
+    }})}catch{}
+    requireOnline?.(ctx)
     requireValue(saved,409,'Não foi possível recuperar este arquivo. Solicite o reenvio ao contato.')
     audit(u.id,'recoverMedia',chat?.id||null)
     broadcast()

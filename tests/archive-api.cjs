@@ -1,4 +1,5 @@
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const {DatabaseSync}=require('node:sqlite')
@@ -11,7 +12,7 @@ test('Fluxo HTTP do acervo sem atendimento ativo, busca, recuperação e downloa
   let hooks
   const server=require('../live/server.cjs').createServer({home,origin:'',adminPassword:password,
     createChannel(api){
-      hooks=api
+      hooks=simulatedChannel(api)
       return {close(){},async downloadArchive(){
         return {data:Buffer.from('%PDF-1.4 simulado'),name:'minuta.pdf',mime:'application/pdf'}
       }}
@@ -24,6 +25,7 @@ test('Fluxo HTTP do acervo sem atendimento ativo, busca, recuperação e downloa
   const get=route=>fetch(origin+'/api/'+route,{headers})
   const login=await post({action:'login',login:'admin',password})
   headers.cookie=login.headers.get('set-cookie').split(';')[0]
+  hooks.online()
   await hooks.onHistory([{phone,external:'hist-doc',direction:'in',at:1234,kind:'document',
     name:'Serviço Teste',text:'Minuta.pdf',reference:Buffer.from('ref-simulada')}])
   const result=await (await get('whatsapp?q=minuta')).json()

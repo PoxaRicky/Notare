@@ -27,7 +27,7 @@ function validate(s,check,str,sectors){
   check(Number.isInteger(transferTimeoutMin)&&transferTimeoutMin>=0&&transferTimeoutMin<=120)
   return {transferTimeoutMin,flowEnabled:s.flowEnabled,welcomeText:str(s.welcomeText,2048),claimText,services}
 }
-function createFlow({db,get,all,run}){
+function createFlow({db,get,all,run,scoped=false}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS cycles(
       id INTEGER PRIMARY KEY AUTOINCREMENT,chatId TEXT NOT NULL,startedAt INTEGER NOT NULL,
@@ -44,7 +44,7 @@ function createFlow({db,get,all,run}){
     const row=run('INSERT INTO cycles(chatId,startedAt,closedAt,ownerId,legacy) VALUES(?,?,?,?,?)',
       c.id,legacy?c.createdAt:Date.now(),closed,legacy?c.ownerId:null,legacy?c.protocol:null)
     c.protocol=protocol(row.lastInsertRowid)
-    run('UPDATE chats SET protocol=? WHERE id=?',c.protocol,c.id)
+    run('UPDATE main.chats SET protocol=? WHERE id=?',c.protocol,c.id)
   }
   db.exec('BEGIN IMMEDIATE')
   try{
@@ -64,14 +64,14 @@ function createFlow({db,get,all,run}){
     if(c?.status!=='closed'||!/^\d{1,2}$/.test(text.trim()))return false
     const row=current(c.id)
     if(!row?.asked)return false
-    run('INSERT INTO survey_inputs VALUES(?)',external)
+    run(scoped?'INSERT INTO main.survey_inputs VALUES(active_account(),?)':'INSERT INTO survey_inputs VALUES(?)',external)
     if(/^[1-5]$/.test(text.trim()))run('UPDATE cycles SET rating=? WHERE id=? AND rating IS NULL',Number(text),row.id)
     return true
   }
   function incoming(c,s,first,text,media){
     const row=current(c.id)
     if(first){
-      run("UPDATE chats SET sector='triagem' WHERE id=?",c.id)
+      run("UPDATE main.chats SET sector='triagem' WHERE id=?",c.id)
       run('UPDATE cycles SET menu=? WHERE id=?',JSON.stringify(s.services),row.id)
       const lines=s.services.map(({label},i)=>(i+1)+'. '+label)
       return [s.welcomeText,'Protocolo de atendimento '+c.protocol,...lines,'0. Falar com a equipe'].join('\n')
@@ -82,7 +82,7 @@ function createFlow({db,get,all,run}){
     const choice=services.find((o,i)=>key===String(i+1)||key===normalize(o.label))
     const {sector,label}=choice||{sector:'triagem',label:'Triagem humana'}
     run('UPDATE cycles SET service=?,menu=NULL WHERE id=?',label,row.id)
-    run('UPDATE chats SET sector=? WHERE id=?',sector,c.id)
+    run('UPDATE main.chats SET sector=? WHERE id=?',sector,c.id)
     return choice?'Pedido registrado para '+label+'. Aguarde o atendimento da equipe.':
       (human.test(key)?'':'Não identifiquei o serviço. ')+'Encaminhei seu pedido para a equipe de triagem.'
   }
@@ -93,7 +93,7 @@ function createFlow({db,get,all,run}){
   }
   function close(c,uid,ask){
     const now=Date.now()
-    run("UPDATE chats SET status='closed',closedAt=?,ownerId=NULL WHERE id=?",now,c.id)
+    run("UPDATE main.chats SET status='closed',closedAt=?,ownerId=NULL WHERE id=?",now,c.id)
     run('UPDATE cycles SET closedAt=?,ownerId=?,asked=?,menu=NULL WHERE chatId=? AND closedAt IS NULL',now,c.ownerId||uid,+ask,c.id)
     if(ask)return 'Atendimento encerrado. Protocolo de atendimento '+c.protocol+'. Avaliação opcional: envie uma nota de 1 a 5. Para novo atendimento, escreva uma mensagem de texto.'
   }
@@ -123,7 +123,7 @@ function createFlow({db,get,all,run}){
   const ranking=()=>all(`SELECT u.id userId,u.name,${jobExpr} jobTitle,${roleExpr} role,${activeExpr} active,${photoExpr},coalesce(p.loggedMs,0) loggedMs,
     count(c.id) finished,count(c.rating) ratingCount,avg(c.rating) ratingAvg
     FROM users u LEFT JOIN presence p ON p.userId=u.id ${photoJoin}
-    LEFT JOIN cycles c ON c.ownerId=u.id AND c.closedAt IS NOT NULL
+    LEFT JOIN cycles c ON c.ownerId=u.id AND c.closedAt IS NOT NULL AND c.chatId IN (SELECT id FROM chats)
     GROUP BY u.id ORDER BY finished DESC,ratingAvg DESC,u.name`).map(({avatarAt,...r})=>({
       ...r,active:!!r.active,avatarUrl:avatarAt?'/api/user-photo/'+r.userId+'?v='+avatarAt:null
     }))

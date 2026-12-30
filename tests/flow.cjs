@@ -1,4 +1,5 @@
 'use strict'
+const {simulatedChannel}=require('./simulated-channel.cjs')
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
@@ -13,7 +14,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   let server,hooks,url,history,photo=()=>({mime:'image/jpeg',data:Buffer.from('foto')})
   async function boot(){
     server=createServer({home,origin:'',adminPassword:password,createChannel(h){
-      hooks=h
+      hooks=simulatedChannel(h)
       return {close(){},send(p,text){sent.push(text);return 'out'+sent.length},
         sendMedia(p,item){sent.push('MEDIA:'+item.name+':'+item.mime+':'+(item.ptt?'ptt':'file')+':'+(item.caption||''));return 'med'+sent.length},
         editMessage(...args){changes.push(args)},
@@ -22,7 +23,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
     }})
     await new Promise(r=>server.listen(0,'127.0.0.1',r))
     url='http://127.0.0.1:'+server.address().port+'/api/'
-    hooks.onStatus({status:'online'})
+    hooks.online()
   }
   t.after(async()=>{if(server.listening)await server.shutdown();fs.rmSync(home,{recursive:true,force:true})})
   await boot()
@@ -106,7 +107,8 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.deepEqual(changes[3],[phone,own.external])
   await ana.post('deleteMessage',target,403)
   assert.ok(!JSON.stringify(await admin.state()).includes('Corrigido'))
-  assert.ok(!(await (await ana.get(route('history'))).text()).includes('Corrigido'))
+  const synced=async()=> (await (await ana.get(route('history'))).json()).messages
+  assert.equal((await synced()).find(m=>m.external===own.external).text,'Corrigido')
   let resolvePhoto,started
   const waiting=new Promise(r=>{started=r})
   photo=()=>new Promise(r=>{resolvePhoto=r;started()})
@@ -146,7 +148,7 @@ test('Ciclos, permissões, autoria e pesquisa com canal simulado',async t=>{
   assert.ok(next.messages.filter(m=>m.direction==='out'&&!m.userId).every(m=>m.authorName==='Atendimento automático'))
   assert.ok(!next.messages.some(m=>m.text==='5'))
   hooks.onHistory([{phone,id:'4',at:2,text:'5',direction:'in'}])
-  assert.equal((await (await admin.get(route('history'))).json()).messages.length,1)
+  assert.deepEqual((await (await admin.get(route('history'))).json()).messages.map(m=>m.external).sort(),['arch',own.external].sort())
   assert.equal((await ana.state()).chats.length,0)
   for(const p of ['history','photo'])assert.equal((await ana.get(route(p))).status,403)
   await ana.post('history',ref,403)

@@ -61,3 +61,56 @@ test('busca e prévias isolam setores, notas, pesquisas e exclusões',t=>{
   assert.equal(a.list('jose').contacts[0].phone,other)
   assert.equal(a.list('',0,1).more,true)
 })
+
+test('contas separam nomes, buscas, arquivos e cursores sem incorporar dados locais',async t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const legacy=createArchive(db)
+  legacy.ingest([{...row('same',1),name:'Legacy'}])
+  db.exec(`CREATE TABLE chats(id,phone,name,sector,status,ownerId,transferPending,pendingOwnerId);
+    CREATE TABLE messages(id,chatId,external,at,direction,text);
+    CREATE TABLE survey_inputs(external);
+    INSERT INTO chats VALUES(1,'5511999990000','Local','a','open',7,0,NULL);
+    INSERT INTO messages VALUES('m',1,'same',2,'in','Local');
+    INSERT INTO survey_inputs VALUES('same')`)
+  let owner=''
+  const a=createArchive(db,undefined,()=>owner)
+  const item={...row('same',10),name:'Ana',text:'Certidão',kind:'image',reference:Buffer.from('ref')}
+  assert.equal(a.ingest([item]),0)
+  owner='5511888881111'
+  assert.equal(a.ingest([item,item,row('new',20),row('older',5,other)]),3)
+  assert.equal(a.oldest(phone).at,10)
+  assert.equal(a.contactName(phone),'Ana')
+  assert.equal(a.list('local').contacts.length,0)
+  assert.equal(a.list('certidao').contacts[0].preview,'oi')
+  assert.equal(a.list('',0,1).more,true)
+  assert.equal(a.list('',1,1).contacts[0].phone,other)
+  assert.equal(a.list('',0,50,['a'],8).contacts.length,0)
+  assert.equal(a.list('',0,50,['a'],7).contacts.length,1)
+  const cursor=a.page(phone,null,1).nextBefore
+  const id=a.page(phone,cursor,1,'certidao').messages[0].id
+  const channel={downloadArchive:async()=>({data:Buffer.from('A'),mime:'image/png',name:'a.png'})}
+  assert.equal(await a.recover(phone,id,channel),true)
+  owner='5511888882222'
+  assert.equal(a.oldest(phone),null)
+  assert.equal(a.contactName(phone),null)
+  assert.equal(a.ingest([{...item,name:'Bia',text:'B'}]),1)
+  assert.equal(a.list('certidao').contacts.length,0)
+  assert.equal(a.list().contacts[0].name,'Bia')
+  assert.throws(()=>a.page(phone,cursor),RangeError)
+  assert.equal(a.media(id),null)
+  assert.equal(await a.recover(phone,id,channel),false)
+  const bid=a.page(phone).messages[0].id
+  const pending=a.recover(phone,bid,channel)
+  owner=''
+  assert.equal(await pending,false)
+  assert.equal(a.list().contacts.length,0)
+  assert.equal(a.page(phone).messages.length,0)
+  assert.equal(a.media(id),null)
+  owner='5511888882222'
+  assert.equal(a.media(bid),null)
+  owner='5511888881111'
+  assert.equal(a.media(id).data.toString(),'A')
+  assert.equal(legacy.contactName(phone),'Legacy')
+  assert.equal(legacy.oldest(phone).at,1)
+})
